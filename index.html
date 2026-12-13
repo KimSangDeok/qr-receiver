@@ -1,0 +1,1769 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QR Bridge v3 — 수신기</title>
+<style>
+:root{
+  --ink:#14161a; --ink2:#22252c; --line:#33373f;
+  --paper:#f2f0eb; --dim:#9aa0ab;
+  --amber:#ffb020; --ok:#4cc38a;
+  --mono:ui-monospace,'Cascadia Mono','D2Coding',Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--ink);color:var(--paper);
+  font-family:-apple-system,'Malgun Gothic','Apple SD Gothic Neo',system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:560px;margin:0 auto;padding:20px 16px 60px}
+header{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:20px}
+h1{font-size:20px;font-weight:800;letter-spacing:-.02em}
+h1 .beam{color:var(--amber)}
+header .ver{font-family:var(--mono);font-size:11px;color:var(--dim)}
+.card{background:var(--ink2);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:13px;font-weight:700;color:var(--dim);margin-bottom:12px;letter-spacing:.04em}
+label.file{display:block;border:1.5px dashed var(--line);border-radius:10px;padding:26px 14px;
+  text-align:center;color:var(--dim);cursor:pointer;font-size:14px}
+label.file:active{border-color:var(--amber)}
+label.file input{display:none}
+.row{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:13px}
+.row label{color:var(--dim);flex:0 0 84px}
+.row select{flex:1}
+select{background:var(--ink);color:var(--paper);border:1px solid var(--line);border-radius:8px;
+  padding:8px;font-family:var(--mono);font-size:13px}
+.bigbtn{width:100%;padding:15px;border:none;border-radius:10px;background:var(--amber);
+  color:#1a1200;font-size:16px;font-weight:800;cursor:pointer;margin-top:12px;font-family:inherit}
+.bigbtn.ghost{background:transparent;border:1px solid var(--line);color:var(--paper)}
+.readout{display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;
+  color:var(--dim);flex-wrap:wrap;gap:6px}
+.readout b{color:var(--amber);font-weight:400}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--amber);transition:width .15s}
+.grid{display:grid;grid-template-columns:repeat(30,1fr);gap:2px;margin-top:12px}
+.grid i{aspect-ratio:1;background:var(--line);border-radius:1px}
+.grid i.got{background:var(--amber)}
+.grid i.part{background:#7a5a10}
+video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:contain}
+.done{border:1px solid var(--ok);border-radius:10px;padding:14px;margin-top:12px;
+  font-size:14px;line-height:1.6}
+.done b{color:var(--ok)}
+.done.bad{border-color:#ff7a7a}
+.done.bad b{color:#ff7a7a}
+.done a{display:block;margin-top:10px;text-align:center;background:var(--ok);color:#04120b;
+  padding:13px;border-radius:8px;font-weight:800;text-decoration:none}
+.miss{border:1px solid var(--amber);border-radius:10px;padding:14px;margin-top:12px;
+  font-size:13px;line-height:1.7;color:var(--dim)}
+.miss b{color:var(--amber)}
+.note{font-size:12px;color:var(--dim);line-height:1.7;margin-top:6px}
+.err{color:#ff7a7a;font-size:13px;margin-top:10px;font-family:var(--mono)}
+.stats{font-family:var(--mono);font-size:11px;color:var(--dim);line-height:1.8;
+  border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.stats b{color:var(--paper);font-weight:400}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>QR<span class="beam">▮</span>Bridge <span style="font-size:13px;color:var(--dim);font-weight:400">수신기</span></h1>
+  <span class="ver">v3 · receiver</span>
+</header>
+
+<div class="card">
+  <h2>① 촬영한 동영상 열기</h2>
+  <label class="file">동영상 파일 선택 (mp4, mov, webm …)
+    <input type="file" id="vidIn" accept="video/*">
+  </label>
+  <!-- 촬영은 보통 30fps(33ms)다. 60ms 로 훑으면 찍힌 프레임의 절반을 아예 보지 않는데,
+       전환 순간에 걸려 찢긴 프레임이 상당수라 깨끗한 쪽을 통째로 놓칠 수 있다.
+       실측(21초 4K 촬영본): 60ms 고유 19프레임 → 33ms 고유 26프레임. -->
+  <div class="row"><label>샘플 간격</label>
+    <select id="stepSel">
+      <option value="33" selected>33 ms — 촬영 전 프레임 (권장, 느림)</option>
+      <option value="60">60 ms — 절반만 검사 (빠름)</option>
+      <option value="100">100 ms — 더 빠름</option>
+      <option value="150">150 ms — 가장 빠름</option>
+    </select></div>
+  <div class="row"><label>그리드 N</label>
+    <select id="nSel">
+      <option value="auto" selected>자동 감지 (150 → 130 → 110 → 170)</option>
+      <option value="150">150</option>
+      <option value="130">130</option>
+      <option value="110">110</option>
+      <option value="170">170</option>
+    </select></div>
+  <div class="row"><label>처리 해상도</label>
+    <select id="dimSel">
+      <option value="auto" selected>자동 (셀당 8.5px 목표) — 권장</option>
+      <option value="1080">짧은 변 1080 px</option>
+      <option value="1440">짧은 변 1440 px</option>
+      <option value="1800">짧은 변 1800 px</option>
+      <option value="2160">짧은 변 2160 px</option>
+    </select></div>
+  <video id="vid" playsinline muted class="hide"></video>
+  <div class="readout hide" id="vidRead" style="margin-top:10px">
+    <span>영상 처리 <b id="vT">0.0</b>s / <b id="vD">–</b>s</span>
+    <span>디코딩 <b id="vHit">0</b>회</span>
+  </div>
+  <div class="bar hide" id="vidBar"><i id="vidBarFill"></i></div>
+  <button class="bigbtn ghost hide" id="stopBtn" onclick="stopReq=true">처리 중단</button>
+  <div class="err hide" id="vErr"></div>
+  <div class="stats hide" id="statsBox">
+    프레임 통계 — 샘플 <b id="sSample">0</b> ·
+    파인더실패 <b id="sFinder">0</b> ·
+    정렬실패 <b id="sAlign">0</b> ·
+    타이밍폐기 <b id="sTiming">0</b> ·
+    RS실패 <b id="sRs">0</b> ·
+    성공 <b id="sOk">0</b><br>
+    파인더실패 시 평균 후보 <b id="sCand">–</b>개 (3개 미만이면 코드가 안 보이는 것) ·
+    부분복원 <b id="sPart">0</b>회 · 블록 복원율 <b id="sBlk">–</b> ·
+    확정 파라미터 <b id="sLock">–</b> · 셀당 <b id="sMs">–</b> · 처리 짧은변 <b id="sShort">–</b>
+    <div id="msWarn" class="hide" style="color:#ff7a7a;margin-top:8px;line-height:1.7"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>② 수신 현황</h2>
+  <div class="readout">
+    <span>청크 <b id="gGot">0</b>/<b id="gTotal">?</b></span>
+    <span id="gName" style="overflow:hidden;text-overflow:ellipsis;max-width:55%">파일 대기중</span>
+  </div>
+  <div class="grid" id="chunkGrid"></div>
+  <div class="miss hide" id="missBox">
+    <b><span id="missTitle">지나갔는데 못 받은 프레임</span> <span id="missCnt"></span>개</b><br>
+    보내는 화면(qr-v4)의 <b>이 번호만</b> 칸에 아래 글자를 그대로 치면 그 프레임만 돕니다.
+    동영상으로 받는 중이면 한 회전 더 찍은 동영상을 위에서 추가로 열어도 이어서 채워집니다.
+    <div style="font-family:var(--mono);font-size:17px;color:var(--paper);margin-top:8px;word-break:break-all;letter-spacing:.02em" id="missList"></div>
+  </div>
+  <div class="done hide" id="doneBox">
+    <b id="doneTitle">수신 완료 · 무결성 확인됨 (CRC32)</b>
+    <div id="doneInfo"></div>
+    <a id="dlLink" download class="hide">파일 저장</a>
+  </div>
+</div>
+
+<div class="card">
+  <h2>실시간 카메라 (보조)</h2>
+  <video id="cam" playsinline muted class="hide"></video>
+  <button class="bigbtn ghost" id="camBtn" onclick="startCam()">카메라로 직접 스캔</button>
+  <div class="err hide" id="cErr"></div>
+</div>
+
+<p class="note">촬영 팁: 송신 화면이 프레임에 꽉 차게 · 초점/노출 고정(화면 길게 터치) · 거치하거나 팔꿈치를 받쳐 손떨림 방지.
+<b>셀당 5픽셀 미만이면 복원되지 않습니다</b> — 통계의 "셀당" 값이 5 미만이면 더 가까이서 찍거나 송신 N을 낮추세요.
+v2(QR) 영상은 이 수신기로 열리지 않습니다.</p>
+</div>
+
+<script>/* QR Bridge v3 — Reed-Solomon over GF(2^8), 순수 JS 자체 구현 (외부 lib 없음)
+ * DESIGN.md §3.4 / M1
+ *   - 원시다항식 0x11D (QR과 동일), 생성원 alpha=2, fcr=0
+ *   - 기본 블록 RS(255,225) → 파리티 30바이트, 정정능력 15바이트
+ *   - 단축(shortened) 블록 지원: 코드워드 길이 < 255 여도 동일 알고리즘으로 동작
+ * node / 브라우저 공용 (브라우저에서는 전역 RS 로 노출)
+ */
+(function (root, factory) {
+  'use strict';
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.RS = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  var PRIM = 0x11D;
+  var EXP = new Uint8Array(512);
+  var LOG = new Uint8Array(256);
+  (function initTables() {
+    var x = 1;
+    for (var i = 0; i < 255; i++) {
+      EXP[i] = x;
+      LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= PRIM;
+    }
+    for (var j = 255; j < 512; j++) EXP[j] = EXP[j - 255];
+  })();
+
+  function gmul(a, b) { return (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]]; }
+  function gdiv(a, b) {
+    if (b === 0) throw new Error('RS: division by zero');
+    if (a === 0) return 0;
+    return EXP[(LOG[a] + 255 - LOG[b]) % 255];
+  }
+  function ginv(a) {
+    if (a === 0) throw new Error('RS: inverse of zero');
+    return EXP[255 - LOG[a]];
+  }
+  function gpow(a, n) {
+    if (a === 0) return 0;
+    var e = (LOG[a] * n) % 255;
+    if (e < 0) e += 255;
+    return EXP[e];
+  }
+
+  /* 다항식: 배열 index 0 = 최고차항 계수 */
+  function polyMul(p, q) {
+    var r = new Array(p.length + q.length - 1).fill(0);
+    for (var i = 0; i < p.length; i++) {
+      if (p[i] === 0) continue;
+      for (var j = 0; j < q.length; j++) r[i + j] ^= gmul(p[i], q[j]);
+    }
+    return r;
+  }
+  function polyScale(p, x) {
+    var r = new Array(p.length);
+    for (var i = 0; i < p.length; i++) r[i] = gmul(p[i], x);
+    return r;
+  }
+  function polyAdd(p, q) {
+    var n = Math.max(p.length, q.length);
+    var r = new Array(n).fill(0);
+    for (var i = 0; i < p.length; i++) r[i + n - p.length] ^= p[i];
+    for (var j = 0; j < q.length; j++) r[j + n - q.length] ^= q[j];
+    return r;
+  }
+  function polyEval(p, x) {
+    var y = p[0];
+    for (var i = 1; i < p.length; i++) y = gmul(y, x) ^ p[i];
+    return y;
+  }
+
+  var GEN_CACHE = {};
+  function genPoly(nsym) {
+    if (GEN_CACHE[nsym]) return GEN_CACHE[nsym];
+    var g = [1];
+    for (var i = 0; i < nsym; i++) g = polyMul(g, [1, EXP[i]]);
+    return (GEN_CACHE[nsym] = g);
+  }
+
+  /* ---------- 인코더 ---------- */
+  /** data(Uint8Array) → parity(Uint8Array, 길이 nsym) */
+  function rsEncode(data, nsym) {
+    if (nsym === undefined) nsym = 30;
+    var gen = genPoly(nsym);
+    var buf = new Uint8Array(data.length + nsym);
+    buf.set(data, 0);
+    for (var i = 0; i < data.length; i++) {
+      var coef = buf[i];
+      if (coef !== 0) {
+        for (var j = 1; j < gen.length; j++) buf[i + j] ^= gmul(gen[j], coef);
+      }
+    }
+    return buf.slice(data.length);
+  }
+
+  /** data → codeword(Uint8Array, 길이 data.length+nsym) */
+  function rsEncodeBlock(data, nsym) {
+    if (nsym === undefined) nsym = 30;
+    var out = new Uint8Array(data.length + nsym);
+    out.set(data, 0);
+    out.set(rsEncode(data, nsym), data.length);
+    return out;
+  }
+
+  /* ---------- 디코더 ---------- */
+  function calcSyndromes(msg, nsym) {
+    var s = new Array(nsym + 1);
+    s[0] = 0;
+    for (var i = 0; i < nsym; i++) s[i + 1] = polyEval(msg, gpow(2, i));
+    return s;
+  }
+
+  /* Berlekamp-Massey. fsynd = [S1..Snsym] (길이 nsym) */
+  function findErrorLocator(fsynd, nsym) {
+    var errLoc = [1], oldLoc = [1];
+    for (var i = 0; i < nsym; i++) {
+      var delta = fsynd[i];
+      for (var j = 1; j < errLoc.length; j++) {
+        delta ^= gmul(errLoc[errLoc.length - 1 - j], fsynd[i - j]);
+      }
+      oldLoc = oldLoc.concat([0]);
+      if (delta !== 0) {
+        if (oldLoc.length > errLoc.length) {
+          var newLoc = polyScale(oldLoc, delta);
+          oldLoc = polyScale(errLoc, ginv(delta));
+          errLoc = newLoc;
+        }
+        errLoc = polyAdd(errLoc, polyScale(oldLoc, delta));
+      }
+    }
+    while (errLoc.length && errLoc[0] === 0) errLoc.shift();
+    if (errLoc.length === 0) return null;
+    if ((errLoc.length - 1) * 2 > nsym) return null; // 정정 한계 초과
+    return errLoc;
+  }
+
+  /* Chien search. errLocRev = errLoc 를 뒤집은 배열 */
+  function findErrors(errLocRev, nmess) {
+    var errs = errLocRev.length - 1, pos = [];
+    for (var i = 0; i < nmess; i++) {
+      if (polyEval(errLocRev, gpow(2, i)) === 0) pos.push(nmess - 1 - i);
+    }
+    if (pos.length !== errs) return null;
+    return pos;
+  }
+
+  function findErrataLocator(coefPos) {
+    var eLoc = [1];
+    for (var i = 0; i < coefPos.length; i++) {
+      eLoc = polyMul(eLoc, polyAdd([1], [gpow(2, coefPos[i]), 0]));
+    }
+    return eLoc;
+  }
+
+  function findErrorEvaluator(syndRev, errLoc, nsym) {
+    var rem = polyMul(syndRev, errLoc);
+    return rem.slice(rem.length - (nsym + 1));
+  }
+
+  /* Forney */
+  function correctErrata(msg, synd, errPos) {
+    var i, j;
+    var coefPos = errPos.map(function (p) { return msg.length - 1 - p; });
+    var errLoc = findErrataLocator(coefPos);
+    var syndRev = synd.slice().reverse();
+    var errEval = findErrorEvaluator(syndRev, errLoc, errLoc.length - 1).reverse();
+    var errEvalRev = errEval.slice().reverse();
+
+    var X = [];
+    for (i = 0; i < coefPos.length; i++) X.push(gpow(2, coefPos[i]));
+
+    var E = new Uint8Array(msg.length);
+    for (i = 0; i < X.length; i++) {
+      var Xi = X[i], XiInv = ginv(Xi), prime = 1;
+      for (j = 0; j < X.length; j++) {
+        if (j !== i) prime = gmul(prime, 1 ^ gmul(XiInv, X[j]));
+      }
+      if (prime === 0) return null;
+      var y = gmul(Xi, polyEval(errEvalRev, XiInv));
+      E[errPos[i]] = gdiv(y, prime);
+    }
+    var out = new Uint8Array(msg.length);
+    for (i = 0; i < msg.length; i++) out[i] = msg[i] ^ E[i];
+    return out;
+  }
+
+  /**
+   * codeword(Uint8Array) → 정정된 data(Uint8Array, 길이 codeword.length-nsym) 또는 null
+   * 정정 불가/오검출 의심 시 반드시 null (조용한 오정정 방지를 위해 재검증)
+   */
+  function rsDecode(codeword, nsym) {
+    if (nsym === undefined) nsym = 30;
+    if (codeword.length <= nsym || codeword.length > 255) return null;
+    var msg = new Uint8Array(codeword);
+    var synd = calcSyndromes(msg, nsym);
+    var clean = true;
+    for (var i = 0; i < synd.length; i++) if (synd[i] !== 0) { clean = false; break; }
+    if (clean) return msg.slice(0, msg.length - nsym);
+
+    var errLoc;
+    try {
+      errLoc = findErrorLocator(synd.slice(1), nsym);
+    } catch (e) { return null; }
+    if (!errLoc) return null;
+
+    var errPos = findErrors(errLoc.slice().reverse(), msg.length);
+    if (!errPos || errPos.length === 0) return null;
+    for (var k = 0; k < errPos.length; k++) {
+      if (errPos[k] < 0 || errPos[k] >= msg.length) return null;
+    }
+
+    var fixed;
+    try {
+      fixed = correctErrata(msg, synd, errPos);
+    } catch (e2) { return null; }
+    if (!fixed) return null;
+
+    var synd2 = calcSyndromes(fixed, nsym);
+    for (var m = 0; m < synd2.length; m++) if (synd2[m] !== 0) return null;
+    return fixed.slice(0, fixed.length - nsym);
+  }
+
+  return {
+    NSYM: 30,
+    rsEncode: rsEncode,
+    rsEncodeBlock: rsEncodeBlock,
+    rsDecode: rsDecode,
+    _gf: { EXP: EXP, LOG: LOG, gmul: gmul, gdiv: gdiv, ginv: ginv, gpow: gpow, polyEval: polyEval }
+  };
+});
+</script>
+<script>/* QR Bridge v3 — 코덱 코어: 프레임 레이아웃 / 비트배치 / 화이트닝 / RS 인터리브
+ * DESIGN.md §3.1~§3.4 / M2
+ *
+ * 그리드 좌표: cell(r, c), r=행(0..N-1, 위→아래), c=열(0..N-1, 좌→우)
+ * 고정 셀(오버헤드) 배치 — N은 최소 60 권장:
+ *   TL 파인더 7x7  rows 0..6   cols 0..6        + 분리자 → 예약영역 8x8 (rows0..7, cols0..7)
+ *   TR 파인더 7x7  rows 0..6   cols N-7..N-1    + 예약영역 rows0..7,   cols N-8..N-1
+ *   BL 파인더 7x7  rows N-7..N-1 cols 0..6      + 예약영역 rows N-8..N-1, cols 0..7
+ *   BR 정렬마커 5x5 rows N-6..N-2 cols N-6..N-2 + 예약영역 rows N-8..N-1, cols N-8..N-1
+ *   타이밍 4줄: row 6, row N-7 (cols 8..N-9) / col 6, col N-7 (rows 8..N-9)
+ *
+ * 기준점(호모그래피용, 셀좌표계 x=c+0.5, y=r+0.5):
+ *   TL(3.5, 3.5)  TR(N-3.5, 3.5)  BL(3.5, N-3.5)  BR(N-3.5, N-3.5)  ← 완전 대칭 정사각형
+ */
+(function (root, factory) {
+  'use strict';
+  var RS = (typeof module === 'object' && module.exports) ? require('./rs.js') : root.RS;
+  var api = factory(RS);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.CODEC = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (RS) {
+  'use strict';
+
+  /* 오류정정 레벨 = 블록 대비 파리티 비율.
+   * DESIGN §3.2는 12%를 기본값으로 두었으나, 균일 랜덤 비트반전 p에서
+   * 바이트 오류율은 q = 1-(1-p)^8 ≈ 8p 로 증폭된다. 블록길이 n, 정정능력 t=nsym/2 일 때
+   * 대략 n·q + 3.3·√(n·q(1-q)) ≤ t 를 만족해야 프레임 성공률 ~99%.
+   *   L(12%): 균일 BER ≈ 0.45%까지   M(20%): ≈ 0.7%까지   H(28%): ≈ 1.0%까지
+   * 실제 광학 채널의 손상은 공간적으로 뭉치므로(블러/줄무늬) 바이트 증폭이 훨씬 작다.
+   * 최종 레벨은 M3 합성왜곡 테스트와 M5 실기 캘리브레이션으로 확정한다. */
+  var EC_RATIO = { L: 0.12, M: 0.20, H: 0.28 };
+  var EC_ORDER = ['L', 'M', 'H'];
+  var DEFAULT_EC = 'M';
+
+  /* 화이트닝 시드 (DESIGN §3.3). 프레임 index 는 절대 섞지 않는다 —
+   * 송수신 동기화를 단순하게 유지하기 위한 원 설계 그대로다.
+   * 다만 N/EC 는 섞는다. 이유: RS 부호는 중첩 구조라서 파리티가 많은 코드워드는
+   * 파리티가 적은 코드의 유효한 코드워드이기도 하다(신드롬 앞부분이 전부 0).
+   * 그래서 EC-H 로 만든 프레임을 EC-M 으로 복호하면 "성공"하면서 블록 경계만
+   * 어긋난 쓰레기가 나오고, 수신측 EC 자동감지가 조용히 오판한다.
+   * 시드를 (N, EC)에 종속시키면 잘못된 조합은 디화이트닝 단계에서 난수가 되어
+   * RS 가 확실히 실패한다. 송수신 모두 시도할 조합을 알고 있으므로 문제 없다. */
+  function whitenSeed(N, ec) {
+    var s = (0x2545F491 ^ Math.imul(N, 0x9E3779B1) ^
+             Math.imul(EC_ORDER.indexOf(ec) + 1, 0x85EBCA77)) | 0;
+    return s === 0 ? 0x2545F491 : s;
+  }
+
+  var DATA = -1, LIGHT = 0, DARK = 1;
+
+  /* ---------- 레이아웃 ---------- */
+  var LAYOUT_CACHE = {};
+
+  function buildLayout(N, ec) {
+    ec = ec || DEFAULT_EC;
+    if (!EC_RATIO[ec]) throw new Error('codec: 알 수 없는 EC 레벨 ' + ec);
+    var key = N + ':' + ec;
+    if (LAYOUT_CACHE[key]) return LAYOUT_CACHE[key];
+    if (!(N >= 60 && N <= 400)) throw new Error('codec: N 범위 밖 (' + N + ')');
+
+    var fixed = new Int8Array(N * N).fill(DATA);
+    var r, c, d;
+
+    function reserve(r0, c0, h, w) {
+      for (var i = 0; i < h; i++)
+        for (var j = 0; j < w; j++) fixed[(r0 + i) * N + (c0 + j)] = LIGHT;
+    }
+    function finder(r0, c0) {   // 7x7, 중심 (r0+3, c0+3)
+      for (var i = 0; i < 7; i++)
+        for (var j = 0; j < 7; j++) {
+          d = Math.max(Math.abs(i - 3), Math.abs(j - 3));
+          fixed[(r0 + i) * N + (c0 + j)] = (d === 3 || d <= 1) ? DARK : LIGHT;
+        }
+    }
+
+    /* 4개 모서리 8x8 예약 (분리자 포함) */
+    reserve(0, 0, 8, 8);
+    reserve(0, N - 8, 8, 8);
+    reserve(N - 8, 0, 8, 8);
+    reserve(N - 8, N - 8, 8, 8);
+
+    finder(0, 0);
+    finder(0, N - 7);
+    finder(N - 7, 0);
+
+    /* BR 정렬마커 5x5 — 중심 (N-4, N-4), 1:1:1:1:1 */
+    for (var i2 = 0; i2 < 5; i2++)
+      for (var j2 = 0; j2 < 5; j2++) {
+        d = Math.max(Math.abs(i2 - 2), Math.abs(j2 - 2));
+        fixed[(N - 6 + i2) * N + (N - 6 + j2)] = (d === 2 || d === 0) ? DARK : LIGHT;
+      }
+
+    /* 타이밍 4줄 — 좌표 짝수면 흑 */
+    for (c = 8; c <= N - 9; c++) {
+      fixed[6 * N + c] = (c % 2 === 0) ? DARK : LIGHT;
+      fixed[(N - 7) * N + c] = (c % 2 === 0) ? DARK : LIGHT;
+    }
+    for (r = 8; r <= N - 9; r++) {
+      fixed[r * N + 6] = (r % 2 === 0) ? DARK : LIGHT;
+      fixed[r * N + (N - 7)] = (r % 2 === 0) ? DARK : LIGHT;
+    }
+
+    /* 데이터 셀 인덱스 (행 우선) */
+    var order = [];
+    for (r = 0; r < N; r++)
+      for (c = 0; c < N; c++) if (fixed[r * N + c] === DATA) order.push(r * N + c);
+    var dataOrder = new Int32Array(order);
+
+    var totalBytes = Math.floor(dataOrder.length / 8);
+    var blocks = Math.ceil(totalBytes / 255);
+    var cwLen = Math.floor(totalBytes / blocks);          // 블록당 코드워드 길이 (≤255)
+    var nsym = 2 * Math.round(cwLen * EC_RATIO[ec] / 2);  // 짝수 (t = nsym/2 정수)
+    var k = cwLen - nsym;                                 // 블록당 데이터 길이
+    if (k <= 0) throw new Error('codec: N이 너무 작음');
+    var payloadCapacity = blocks * k;
+    var streamBytes = blocks * cwLen;                     // 실제 사용 바이트
+    var padBytes = totalBytes - streamBytes;              // 남는 자투리 (화이트닝 노이즈로 채움)
+
+    var L = {
+      N: N, ec: ec, fixed: fixed, dataOrder: dataOrder,
+      dataCells: dataOrder.length, totalBytes: totalBytes,
+      blocks: blocks, cwLen: cwLen, k: k, nsym: nsym,
+      payloadCapacity: payloadCapacity, streamBytes: streamBytes, padBytes: padBytes,
+      refPoints: [                                        // TL, TR, BL, BR (x, y) 셀좌표
+        [3.5, 3.5], [N - 3.5, 3.5], [3.5, N - 3.5], [N - 3.5, N - 3.5]
+      ],
+      whiten: makeWhitening(totalBytes, whitenSeed(N, ec))
+    };
+    LAYOUT_CACHE[key] = L;
+    return L;
+  }
+
+  /** 주어진 N/EC에서 프레임 1장이 실을 수 있는 payload 바이트 수 */
+  function payloadCapacity(N, ec) { return buildLayout(N, ec).payloadCapacity; }
+
+  /* ---------- 화이트닝 (xorshift32, 고정 시드) ---------- */
+  function makeWhitening(nBytes, seed) {
+    var out = new Uint8Array(nBytes), x = seed | 0, i = 0, v;
+    while (i < nBytes) {
+      x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+      v = x >>> 0;
+      out[i++] = (v >>> 24) & 0xFF;
+      if (i < nBytes) out[i++] = (v >>> 16) & 0xFF;
+      if (i < nBytes) out[i++] = (v >>> 8) & 0xFF;
+      if (i < nBytes) out[i++] = v & 0xFF;
+    }
+    return out;
+  }
+
+  /* ---------- 인코딩 ---------- */
+  /**
+   * payload(Uint8Array, ≤ payloadCapacity) → BitGrid(Uint8Array N*N, 0=백 1=흑)
+   */
+  function encodeFrame(payload, N, ec) {
+    var L = buildLayout(N, ec);
+    if (payload.length > L.payloadCapacity)
+      throw new Error('codec: payload ' + payload.length + ' > 용량 ' + L.payloadCapacity);
+
+    var i, b, blocks = L.blocks, k = L.k, cwLen = L.cwLen;
+
+    /* 1) 제로패딩 후 블록 분할 + RS 인코딩 */
+    var padded = new Uint8Array(blocks * k);
+    padded.set(payload, 0);
+
+    /* 2) 바이트 인터리브: stream[i*blocks + b] = cw_b[i] */
+    var stream = new Uint8Array(L.totalBytes);
+    for (b = 0; b < blocks; b++) {
+      var cw = RS.rsEncodeBlock(padded.subarray(b * k, (b + 1) * k), L.nsym);
+      for (i = 0; i < cwLen; i++) stream[i * blocks + b] = cw[i];
+    }
+    /* 자투리 바이트는 0 → 화이트닝 후 난수처럼 보임 */
+
+    /* 3) 화이트닝 */
+    var w = L.whiten;
+    for (i = 0; i < stream.length; i++) stream[i] ^= w[i];
+
+    /* 4) 비트 배치 (MSB first, 행 우선) */
+    var grid = new Uint8Array(N * N);
+    for (i = 0; i < grid.length; i++) grid[i] = (L.fixed[i] === DARK) ? 1 : 0;
+    var ord = L.dataOrder, nbits = L.totalBytes * 8;
+    for (i = 0; i < nbits; i++) {
+      grid[ord[i]] = (stream[i >> 3] >> (7 - (i & 7))) & 1;
+    }
+    /* 남는 데이터 셀(8비트 미만 자투리)은 0 유지 */
+    return grid;
+  }
+
+  /* ---------- 디코딩 ---------- */
+  /**
+   * 블록 단위 부분 복원.
+   * RS 블록은 각자 신드롬으로 재검증되므로 성공한 블록은 서로 독립적으로 신뢰할 수 있다.
+   * 전 블록 성공을 요구하면 절반쯤 살아난 프레임을 통째로 버리게 된다
+   * (실기 관측: 11블록 중 5블록 복원 → 프레임 폐기). 같은 index 프레임은 영상에
+   * 여러 번 담기므로, 살아난 블록만 모아 병합하면 한계 상황에서도 복원된다.
+   *
+   * 반환 {payload, ok(Uint8Array blocks, 1=신뢰), okCount, blocks, k} — 전멸이면 null.
+   * 실패한 블록 구간의 payload 바이트는 0 으로 남으므로 호출측이 ok 로 판별해야 한다.
+   */
+  function decodeGridPartial(grid, N, ec) {
+    var L = buildLayout(N, ec);
+    var i, b, blocks = L.blocks, k = L.k, cwLen = L.cwLen;
+    var ord = L.dataOrder, nbits = L.totalBytes * 8;
+
+    var stream = new Uint8Array(L.totalBytes);
+    for (i = 0; i < nbits; i++) {
+      if (grid[ord[i]]) stream[i >> 3] |= (1 << (7 - (i & 7)));
+    }
+    var w = L.whiten;
+    for (i = 0; i < stream.length; i++) stream[i] ^= w[i];
+
+    var out = new Uint8Array(blocks * k);
+    var ok = new Uint8Array(blocks), okCount = 0;
+    var cw = new Uint8Array(cwLen);
+    for (b = 0; b < blocks; b++) {
+      for (i = 0; i < cwLen; i++) cw[i] = stream[i * blocks + b];
+      var dec = RS.rsDecode(cw, L.nsym);
+      if (!dec) continue;
+      out.set(dec, b * k);
+      ok[b] = 1; okCount++;
+    }
+    if (!okCount) return null;
+    return { payload: out, ok: ok, okCount: okCount, blocks: blocks, k: k };
+  }
+
+  /**
+   * BitGrid(Uint8Array N*N) → payload(Uint8Array, 길이 payloadCapacity) 또는 null
+   * 전 블록이 복원된 경우에만 반환한다 (부분 복원은 decodeGridPartial 사용).
+   */
+  function decodeGrid(grid, N, ec) {
+    var r = decodeGridPartial(grid, N, ec);
+    return (r && r.okCount === r.blocks) ? r.payload : null;
+  }
+
+  /* ---------- 고정 패턴 검증 (타이밍/파인더/AP) ---------- */
+  /**
+   * 샘플링된 그리드의 고정 셀 오류율. DESIGN §3.5 [7] — 10% 초과 시 프레임 폐기
+   * 반환 {rate, total, bad, timingRate}
+   */
+  function fixedErrorRate(grid, N, ec) {
+    var L = buildLayout(N, ec), f = L.fixed;
+    var total = 0, bad = 0, tTotal = 0, tBad = 0, r, c, idx, v;
+    for (r = 0; r < N; r++) {
+      for (c = 0; c < N; c++) {
+        idx = r * N + c;
+        v = f[idx];
+        if (v === DATA) continue;
+        total++;
+        var wrong = (grid[idx] ? DARK : LIGHT) !== v;
+        if (wrong) bad++;
+        /* 타이밍 줄만 따로 */
+        var isTiming = ((r === 6 || r === N - 7) && c >= 8 && c <= N - 9) ||
+                       ((c === 6 || c === N - 7) && r >= 8 && r <= N - 9);
+        if (isTiming) { tTotal++; if (wrong) tBad++; }
+      }
+    }
+    return {
+      rate: total ? bad / total : 1, total: total, bad: bad,
+      timingRate: tTotal ? tBad / tTotal : 1
+    };
+  }
+
+  return {
+    EC_RATIO: EC_RATIO, DEFAULT_EC: DEFAULT_EC, DATA: DATA, LIGHT: LIGHT, DARK: DARK,
+    buildLayout: buildLayout,
+    payloadCapacity: payloadCapacity,
+    encodeFrame: encodeFrame,
+    decodeGrid: decodeGrid,
+    decodeGridPartial: decodeGridPartial,
+    fixedErrorRate: fixedErrorRate
+  };
+});
+</script>
+<script>/* QR Bridge v3 — 기하 모듈: 이진화 / 파인더 검출 / 정렬마커 / 호모그래피 / 셀 샘플링
+ * DESIGN.md §3.5 / M3
+ *
+ * 파이프라인
+ *   [1] 그레이스케일(호출측에서 제공)
+ *   [2] 블록 적응 이진화 (밝기 구배·비네팅 대응)
+ *   [3] 파인더 검출: 스캔라인 1:1:3:1:1 + 십자 교차검증 + 클러스터링
+ *   [4] 3개 조합 선택: N이 이미 알려져 있으므로 중심간 거리 = (N-7)·모듈크기 제약을 사용
+ *   [5] 방향 결정(TL/TR/BL) + BR 정렬마커를 템플릿 상관으로 탐색
+ *   [6] 4점 호모그래피(DLT) → 셀 중심 역투영 3x3 평균 샘플링
+ *   [7] 셀 단위 로컬 적응 이진화 ((min+max)/2, 15x15셀 블록)
+ *   [8] 고정패턴(타이밍) 검증 → 조기 폐기
+ */
+(function (root, factory) {
+  'use strict';
+  var CODEC = (typeof module === 'object' && module.exports) ? require('./codec.js') : root.CODEC;
+  var api = factory(CODEC);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.GEOM = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (CODEC) {
+  'use strict';
+
+  /* ---------- [1] 그레이스케일 ---------- */
+  /** RGBA(Uint8ClampedArray) → luma(Uint8Array) */
+  function toGray(rgba, w, h) {
+    var g = new Uint8Array(w * h);
+    for (var i = 0, p = 0; i < g.length; i++, p += 4) {
+      g[i] = (rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29) >> 8;
+    }
+    return g;
+  }
+
+  /* ---------- [2] 블록 적응 이진화 ---------- */
+  var BS = 8, MIN_DR = 24;
+  /** gray → bin(Uint8Array, 1=흑) */
+  function binarize(gray, w, h) {
+    if (w < 40 || h < 40) return null;
+    var bw = Math.ceil(w / BS), bh = Math.ceil(h / BS);
+    var bp = new Int32Array(bw * bh);
+    var bx, by, x, y, x0, y0, sum, mn, mx, off, p;
+
+    for (by = 0; by < bh; by++) {
+      y0 = Math.min(by * BS, h - BS);
+      for (bx = 0; bx < bw; bx++) {
+        x0 = Math.min(bx * BS, w - BS);
+        sum = 0; mn = 255; mx = 0;
+        for (y = 0; y < BS; y++) {
+          off = (y0 + y) * w + x0;
+          for (x = 0; x < BS; x++) { p = gray[off + x]; sum += p; if (p < mn) mn = p; if (p > mx) mx = p; }
+        }
+        var avg;
+        if (mx - mn > MIN_DR) avg = sum >> 6;
+        else {
+          avg = mn >> 1;
+          if (by > 0 && bx > 0) {
+            var nb = (bp[(by - 1) * bw + bx] + 2 * bp[by * bw + bx - 1] + bp[(by - 1) * bw + bx - 1]) >> 2;
+            if (mn < nb) avg = nb;
+          }
+        }
+        bp[by * bw + bx] = avg;
+      }
+    }
+
+    var out = new Uint8Array(w * h);
+    var half = Math.min(2, Math.floor((Math.min(bw, bh) - 1) / 2));
+    var span = 2 * half + 1, cnt = span * span;
+    for (by = 0; by < bh; by++) {
+      y0 = Math.min(by * BS, h - BS);
+      var ty = Math.min(Math.max(by, half), bh - 1 - half);
+      for (bx = 0; bx < bw; bx++) {
+        x0 = Math.min(bx * BS, w - BS);
+        var tx = Math.min(Math.max(bx, half), bw - 1 - half);
+        sum = 0;
+        for (var dy = -half; dy <= half; dy++) {
+          var rr = (ty + dy) * bw;
+          for (var dx = -half; dx <= half; dx++) sum += bp[rr + tx + dx];
+        }
+        var thr = sum / cnt;
+        for (y = 0; y < BS; y++) {
+          off = (y0 + y) * w + x0;
+          for (x = 0; x < BS; x++) out[off + x] = gray[off + x] < thr ? 1 : 0;
+        }
+      }
+    }
+    return out;
+  }
+
+  /* ---------- [3] 파인더 검출 (1:1:3:1:1) ---------- */
+  /* 런 비율 1:1:3:1:1 판정. varDiv 가 클수록 엄격(허용 오차 = ms/varDiv).
+   *
+   * 행 스캔은 전 픽셀을 훑는 싼 1차 필터라 엄격하게(2 = ±50%) 두지만,
+   * 십자 교차검증은 느슨해야 한다. 실기 촬영본에서 파인더 하나가
+   *   수평 [6,9,20,9,5] (완벽) / 수직 [4,11,19,10,6]
+   * 로 잡혔는데, 블러로 흰 링이 11px(기대 7.1px)까지 번지자 ±50% 를 0.29px 차이로
+   * 넘어 탈락했다. 파인더 2개만 남아 프레임 전체가 버려진다.
+   * 후보의 진위는 뒤의 7x7 템플릿 상관(tripleFinderScore)이 훨씬 강하게 가리므로,
+   * 여기서는 넉넉히 통과시키고 오검출은 그쪽에서 걸러내는 편이 옳다. */
+  var CROSS_VAR = 1.3;   // ±77%
+  function foundPatternCross(sc, varDiv) {
+    var total = 0;
+    for (var i = 0; i < 5; i++) { if (sc[i] === 0) return false; total += sc[i]; }
+    if (total < 7) return false;
+    var ms = total / 7, mv = ms / (varDiv || 2);
+    return Math.abs(ms - sc[0]) < mv && Math.abs(ms - sc[1]) < mv &&
+           Math.abs(3 * ms - sc[2]) < 3 * mv && Math.abs(ms - sc[3]) < mv && Math.abs(ms - sc[4]) < mv;
+  }
+  function centerFromEnd(sc, end) { return end - sc[4] - sc[3] - sc[2] / 2; }
+
+  function crossCheckVertical(bin, w, h, startY, centerX, maxCount, origTotal) {
+    var sc = [0, 0, 0, 0, 0], y = startY;
+    while (y >= 0 && bin[y * w + centerX]) { sc[2]++; y--; }
+    if (y < 0) return NaN;
+    while (y >= 0 && !bin[y * w + centerX] && sc[1] <= maxCount) { sc[1]++; y--; }
+    if (y < 0 || sc[1] > maxCount) return NaN;
+    while (y >= 0 && bin[y * w + centerX] && sc[0] <= maxCount) { sc[0]++; y--; }
+    if (sc[0] > maxCount) return NaN;
+    y = startY + 1;
+    while (y < h && bin[y * w + centerX]) { sc[2]++; y++; }
+    if (y >= h) return NaN;
+    while (y < h && !bin[y * w + centerX] && sc[3] < maxCount) { sc[3]++; y++; }
+    if (y >= h || sc[3] >= maxCount) return NaN;
+    while (y < h && bin[y * w + centerX] && sc[4] < maxCount) { sc[4]++; y++; }
+    if (sc[4] >= maxCount) return NaN;
+    var total = sc[0] + sc[1] + sc[2] + sc[3] + sc[4];
+    if (5 * Math.abs(total - origTotal) >= 2 * origTotal) return NaN;
+    return foundPatternCross(sc, CROSS_VAR) ? centerFromEnd(sc, y) : NaN;
+  }
+  function crossCheckHorizontal(bin, w, h, centerY, startX, maxCount, origTotal) {
+    var sc = [0, 0, 0, 0, 0], x = startX, row = centerY * w;
+    while (x >= 0 && bin[row + x]) { sc[2]++; x--; }
+    if (x < 0) return NaN;
+    while (x >= 0 && !bin[row + x] && sc[1] <= maxCount) { sc[1]++; x--; }
+    if (x < 0 || sc[1] > maxCount) return NaN;
+    while (x >= 0 && bin[row + x] && sc[0] <= maxCount) { sc[0]++; x--; }
+    if (sc[0] > maxCount) return NaN;
+    x = startX + 1;
+    while (x < w && bin[row + x]) { sc[2]++; x++; }
+    if (x >= w) return NaN;
+    while (x < w && !bin[row + x] && sc[3] < maxCount) { sc[3]++; x++; }
+    if (x >= w || sc[3] >= maxCount) return NaN;
+    while (x < w && bin[row + x] && sc[4] < maxCount) { sc[4]++; x++; }
+    if (sc[4] >= maxCount) return NaN;
+    var total = sc[0] + sc[1] + sc[2] + sc[3] + sc[4];
+    if (5 * Math.abs(total - origTotal) >= 2 * origTotal) return NaN;
+    return foundPatternCross(sc, CROSS_VAR) ? centerFromEnd(sc, x) : NaN;
+  }
+
+  function handlePossibleCenter(bin, w, h, sc, y, xEnd, centers) {
+    var total = sc[0] + sc[1] + sc[2] + sc[3] + sc[4];
+    var cx = centerFromEnd(sc, xEnd);
+    var cy = crossCheckVertical(bin, w, h, y, Math.floor(cx), sc[2], total);
+    if (isNaN(cy)) return false;
+    cx = crossCheckHorizontal(bin, w, h, Math.floor(cy), Math.floor(cx), sc[2], total);
+    if (isNaN(cx)) return false;
+    var ms = total / 7;
+    for (var i = 0; i < centers.length; i++) {
+      var c = centers[i];
+      if (Math.abs(c.y - cy) <= ms && Math.abs(c.x - cx) <= ms) {
+        var diff = Math.abs(ms - c.ms);
+        if (diff <= 1 || diff <= c.ms) {
+          c.x = (c.x * c.n + cx) / (c.n + 1);
+          c.y = (c.y * c.n + cy) / (c.n + 1);
+          c.ms = (c.ms * c.n + ms) / (c.n + 1);
+          c.n++;
+          return true;
+        }
+      }
+    }
+    centers.push({ x: cx, y: cy, ms: ms, n: 1 });
+    return true;
+  }
+
+  function findFinders(bin, w, h, rowStep) {
+    var centers = [], sc = [0, 0, 0, 0, 0];
+    var step = rowStep || 2;
+    for (var y = 0; y < h; y += step) {
+      sc[0] = sc[1] = sc[2] = sc[3] = sc[4] = 0;
+      var state = 0, row = y * w;
+      for (var x = 0; x < w; x++) {
+        if (bin[row + x]) {                    // 흑
+          if (state & 1) state++;
+          sc[state]++;
+        } else {                               // 백
+          if ((state & 1) === 0) {
+            if (state === 4) {
+              if (foundPatternCross(sc)) {
+                handlePossibleCenter(bin, w, h, sc, y, x, centers);
+              }
+              sc[0] = sc[2]; sc[1] = sc[3]; sc[2] = sc[4]; sc[3] = 1; sc[4] = 0;
+              state = 3;
+            } else { state++; sc[state]++; }
+          } else sc[state]++;
+        }
+      }
+      if (state === 4 && foundPatternCross(sc)) handlePossibleCenter(bin, w, h, sc, y, w, centers);
+    }
+    return centers;
+  }
+
+  /* ---------- [4][5] 3파인더 조합 선택 + 방향 ---------- */
+  function dist(a, b) { var dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
+
+  /**
+   * N을 알고 있으므로 "중심간 거리 ≈ (N-7)·모듈크기" 제약으로 조합을 고른다.
+   * 강한 원근에서는 파인더별 모듈 크기가 2배까지 벌어지므로(원/근 차이)
+   * 변 길이의 기대값에는 양 끝 모듈 크기의 기하평균을 쓴다.
+   * 반환 {tl, tr, bl, ms, score} 또는 null
+   */
+  function selectTriple(cands, N, maxCands) {
+    var all = selectTriples(cands, N, maxCands, 1);
+    return all.length ? all[0] : null;
+  }
+
+  /** 기하 점수 순 상위 조합들을 반환 (오선택 대비용 후보 목록) */
+  function selectTriples(cands, N, maxCands, keep) {
+    if (cands.length < 3) return [];
+    var list = cands.slice().sort(function (a, b) { return b.n - a.n; }).slice(0, maxCands || 10);
+    var D = N - 7, out = [];
+    for (var i = 0; i < list.length - 2; i++)
+      for (var j = i + 1; j < list.length - 1; j++)
+        for (var k = j + 1; k < list.length; k++) {
+          var p = [list[i], list[j], list[k]];
+          var ms = (p[0].ms + p[1].ms + p[2].ms) / 3;
+          var spread = Math.max(Math.abs(p[0].ms - ms), Math.abs(p[1].ms - ms), Math.abs(p[2].ms - ms)) / ms;
+          if (spread > 0.75) continue;
+
+          var d01 = dist(p[0], p[1]), d12 = dist(p[1], p[2]), d20 = dist(p[2], p[0]);
+          /* 가장 긴 변(=TR–BL 대각선)의 반대편 꼭짓점이 TL */
+          var ci, a, b;
+          if (d01 >= d12 && d01 >= d20) { ci = 2; a = 0; b = 1; }
+          else if (d12 >= d01 && d12 >= d20) { ci = 0; a = 1; b = 2; }
+          else { ci = 1; a = 2; b = 0; }
+          var tl = p[ci], q1 = p[a], q2 = p[b];
+          var l1 = dist(tl, q1), l2 = dist(tl, q2);
+          if (l1 < 4 || l2 < 4) continue;
+
+          var e1 = D * Math.sqrt(tl.ms * q1.ms), e2 = D * Math.sqrt(tl.ms * q2.ms);
+          var eLen = Math.abs(l1 - e1) / e1 + Math.abs(l2 - e2) / e2;
+          if (eLen > 0.6) continue;
+          var eSym = Math.abs(l1 - l2) / Math.max(l1, l2);
+          var cosang = ((q1.x - tl.x) * (q2.x - tl.x) + (q1.y - tl.y) * (q2.y - tl.y)) / (l1 * l2);
+          if (Math.abs(cosang) > 0.5) continue;         // 코너 각도 ~90도 (±30도)
+          var nPen = (1 / p[0].n + 1 / p[1].n + 1 / p[2].n) / 6;
+
+          var score = eLen + eSym + 2 * Math.abs(cosang) + 0.3 * spread + nPen;
+          /* TR/BL 배정: (TR-TL) x (BL-TL) > 0 이면 (q1=TR, q2=BL) */
+          var cross = (q1.x - tl.x) * (q2.y - tl.y) - (q1.y - tl.y) * (q2.x - tl.x);
+          out.push({
+            tl: tl, tr: cross > 0 ? q1 : q2, bl: cross > 0 ? q2 : q1,
+            ms: ms, score: score
+          });
+        }
+    out.sort(function (p, q) { return p.score - q.score; });
+    return out.slice(0, keep || 8);
+  }
+
+  /* 파인더 7x7 템플릿 — 체비쇼프 거리 3(테두리) 또는 ≤1(중앙 3x3)이 흑 */
+  var FINDER_TPL = (function () {
+    var t = [];
+    for (var i = -3; i <= 3; i++)
+      for (var j = -3; j <= 3; j++) {
+        var d = Math.max(Math.abs(i), Math.abs(j));
+        t.push({ i: i, j: j, dark: (d === 3 || d <= 1) });
+      }
+    return t;
+  })();
+
+  function tplScore(tpl, gray, w, h, cx, cy, ux, uy, vx, vy) {
+    var dSum = 0, dN = 0, lSum = 0, lN = 0;
+    for (var t = 0; t < tpl.length; t++) {
+      var e = tpl[t];
+      var g = sample3x3(gray, w, h, cx + e.j * ux + e.i * vx, cy + e.j * uy + e.i * vy);
+      if (g < 0) return -1e9;
+      if (e.dark) { dSum += g; dN++; } else { lSum += g; lN++; }
+    }
+    return (lSum / lN) - (dSum / dN);
+  }
+
+  /**
+   * 조합 검증: 세 파인더 위치에 실제로 7x7 파인더 패턴이 있는지 템플릿 상관으로 확인.
+   * 방향은 조합의 아핀 기저에서, 크기는 각 파인더 자신의 모듈 크기에서 취한다
+   * (원근 때문에 전역 평균 크기를 쓰면 안 됨). 오검출 후보를 걸러내는 핵심 검증.
+   */
+  function tripleFinderScore(gray, w, h, tri, N) {
+    var D = N - 7;
+    var ux = (tri.tr.x - tri.tl.x) / D, uy = (tri.tr.y - tri.tl.y) / D;
+    var vx = (tri.bl.x - tri.tl.x) / D, vy = (tri.bl.y - tri.tl.y) / D;
+    var lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (!(lu > 0.5 && lv > 0.5)) return -1e9;
+    ux /= lu; uy /= lu; vx /= lv; vy /= lv;
+    var pts = [tri.tl, tri.tr, tri.bl], sum = 0;
+    for (var i = 0; i < 3; i++) {
+      var p = pts[i], m = p.ms;
+      var s = tplScore(FINDER_TPL, gray, w, h, p.x, p.y, ux * m, uy * m, vx * m, vy * m);
+      if (s <= -1e8) return -1e9;
+      sum += s;
+    }
+    return sum / 3;
+  }
+
+  /* ---------- 픽셀 샘플링 ---------- */
+  function sample3x3(gray, w, h, x, y) {
+    var xi = Math.round(x), yi = Math.round(y);
+    if (xi < 1 || yi < 1 || xi >= w - 1 || yi >= h - 1) return -1;
+    var s = 0, off;
+    for (var dy = -1; dy <= 1; dy++) {
+      off = (yi + dy) * w + xi;
+      s += gray[off - 1] + gray[off] + gray[off + 1];
+    }
+    return s / 9;
+  }
+
+  /* ---------- [5] BR 정렬마커 탐색 (템플릿 상관) ---------- */
+  /* AP 5x5: chebyshev 거리 2(테두리) 또는 0(중심)이 흑 */
+  var AP_DARK = (function () {
+    var t = [];
+    for (var i = -2; i <= 2; i++)
+      for (var j = -2; j <= 2; j++) {
+        var d = Math.max(Math.abs(i), Math.abs(j));
+        t.push({ i: i, j: j, dark: (d === 2 || d === 0) });
+      }
+    return t;
+  })();
+
+  /** ring=1 이면 중심+1링(3x3, 스케일 둔감·저비용), ring=2 면 5x5 전체 */
+  function apScore(gray, w, h, cx, cy, ux, uy, vx, vy, ring) {
+    var lim = ring || 2;
+    var dSum = 0, dN = 0, lSum = 0, lN = 0;
+    for (var t = 0; t < AP_DARK.length; t++) {
+      var e = AP_DARK[t];
+      if (Math.abs(e.i) > lim || Math.abs(e.j) > lim) continue;
+      var g = sample3x3(gray, w, h, cx + e.j * ux + e.i * vx, cy + e.j * uy + e.i * vy);
+      if (g < 0) return -1e9;
+      if (e.dark) { dSum += g; dN++; } else { lSum += g; lN++; }
+    }
+    return (lSum / lN) - (dSum / dN);
+  }
+
+  /**
+   * BR 초기 추정 2종.
+   *  par  — 평행사변형 TR+BL−TL. 원근이 강하면 수십 모듈 어긋난다.
+   *  corr — 파인더 모듈 크기로 투영 분모를 역산한 보정 추정.
+   *    정규화 셀좌표 TL(0,0) TR(1,0) BL(0,1) 에서 w(x,y)=1+a·x+b·y 이고
+   *    호모그래피의 면적 배율은 det(H)/w³ 이므로 국소 선형 배율 ∝ w^(−3/2).
+   *    따라서 w 비 = (모듈크기 비)^(2/3) 이다.
+   *      a=(ms_TL/ms_TR)^(2/3)−1,  b=(ms_TL/ms_BL)^(2/3)−1
+   *      BR = [TR·(1+a) + BL·(1+b) − TL] / (1+a+b)
+   */
+  function estimateBR(tri) {
+    var tl = tri.tl, tr = tri.tr, bl = tri.bl;
+    var par = { x: tr.x + bl.x - tl.x, y: tr.y + bl.y - tl.y };
+    var a = Math.pow(tl.ms / tr.ms, 2 / 3) - 1;
+    var b = Math.pow(tl.ms / bl.ms, 2 / 3) - 1;
+    a = Math.max(-0.6, Math.min(1.5, a));
+    b = Math.max(-0.6, Math.min(1.5, b));
+    var d = 1 + a + b;
+    var corr = (d > 0.25)
+      ? { x: (tr.x * (1 + a) + bl.x * (1 + b) - tl.x) / d,
+          y: (tr.y * (1 + a) + bl.y * (1 + b) - tl.y) / d }
+      : par;
+    return { par: par, corr: corr };
+  }
+
+  /**
+   * TL/TR/BR/BL 이미지 4점 → 셀좌표계 호모그래피 (닫힌 형식).
+   * BR만 바꿔가며 수천 번 호출하므로 8x8 선형계(DLT)를 푸는 대신 상수시간으로 만든다.
+   * 단위정사각형 (0,0)(1,0)(1,1)(0,1) → 사각형 변환 후 셀좌표 스케일을 합성.
+   */
+  function quadToH(tl, tr, br, bl, N) {
+    var D = N - 7;
+    var x0 = tl.x, y0 = tl.y, x1 = tr.x, y1 = tr.y,
+        x2 = br.x, y2 = br.y, x3 = bl.x, y3 = bl.y;
+    var dx3 = x0 - x1 + x2 - x3, dy3 = y0 - y1 + y2 - y3;
+    var a11, a12, a13, a21, a22, a23, a31, a32;
+    if (dx3 === 0 && dy3 === 0) {
+      a11 = x1 - x0; a21 = x2 - x1; a31 = x0;
+      a12 = y1 - y0; a22 = y2 - y1; a32 = y0;
+      a13 = 0; a23 = 0;
+    } else {
+      var dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2;
+      var den = dx1 * dy2 - dx2 * dy1;
+      if (den === 0) return null;
+      a13 = (dx3 * dy2 - dx2 * dy3) / den;
+      a23 = (dx1 * dy3 - dx3 * dy1) / den;
+      a11 = x1 - x0 + a13 * x1; a21 = x3 - x0 + a23 * x3; a31 = x0;
+      a12 = y1 - y0 + a13 * y1; a22 = y3 - y0 + a23 * y3; a32 = y0;
+    }
+    /* 단위좌표 H (열벡터 규약) */
+    var H0 = a11, H1 = a21, H2 = a31, H3 = a12, H4 = a22, H5 = a32,
+        H6 = a13, H7 = a23, H8 = 1;
+    /* u=(cx-3.5)/D, v=(cy-3.5)/D 대입해 셀좌표계로 변환 */
+    var k = 3.5 / D;
+    return [
+      H0 / D, H1 / D, H2 - k * (H0 + H1),
+      H3 / D, H4 / D, H5 - k * (H3 + H4),
+      H6 / D, H7 / D, H8 - k * (H6 + H7)
+    ];
+  }
+
+  /** 추정 BR로 임시 호모그래피를 세워 BR 지점의 국소 셀 기저벡터(u,v)를 구한다 */
+  function localBasisAtBR(refPoints, tri, br, N) {
+    var H = quadToH(tri.tl, tri.tr, br, tri.bl, N);
+    if (!H) return null;
+    var p0 = project(H, N - 3.5, N - 3.5),
+        pu = project(H, N - 2.5, N - 3.5),
+        pv = project(H, N - 3.5, N - 2.5);
+    if (!p0 || !pu || !pv) return null;
+    return { ux: pu[0] - p0[0], uy: pu[1] - p0[1], vx: pv[0] - p0[0], vy: pv[1] - p0[1] };
+  }
+
+  /* 타이밍 셀 좌표 캐시 */
+  var TIM_CACHE = {};
+  function timingCells(N) {
+    if (TIM_CACHE[N]) return TIM_CACHE[N];
+    var xs = [], ys = [], dk = [], c, r;
+    for (c = 8; c <= N - 9; c++) {
+      xs.push(c + 0.5); ys.push(6.5); dk.push(c % 2 === 0 ? 1 : 0);
+      xs.push(c + 0.5); ys.push(N - 6.5); dk.push(c % 2 === 0 ? 1 : 0);
+    }
+    for (r = 8; r <= N - 9; r++) {
+      xs.push(6.5); ys.push(r + 0.5); dk.push(r % 2 === 0 ? 1 : 0);
+      xs.push(N - 6.5); ys.push(r + 0.5); dk.push(r % 2 === 0 ? 1 : 0);
+    }
+    /* 극성별 인덱스를 분리해 둔다. 타이밍 셀은 좌표 주기가 2이므로
+     * 단일 배열을 stride 로 건너뛰면 한쪽 극성만 뽑히는 함정이 있다. */
+    var li = [], di = [];
+    for (var i = 0; i < dk.length; i++) (dk[i] ? di : li).push(i);
+    return (TIM_CACHE[N] = {
+      x: Float32Array.from(xs), y: Float32Array.from(ys),
+      dark: Uint8Array.from(dk), n: xs.length,
+      lightIdx: Int32Array.from(li), darkIdx: Int32Array.from(di)
+    });
+  }
+
+  /**
+   * 타이밍 셀만 샘플링한 위상 정합도 = (밝은셀 평균 − 어두운셀 평균).
+   * 임계값이 필요 없고 밝기 구배의 DC 성분이 상쇄된다. 클수록 정합.
+   */
+  function timingScore(gray, w, h, H, N, stride) {
+    var T = timingCells(N), st = stride || 1;
+    var acc = [0, 0];   // [light 합, dark 합]
+    var cnt = [0, 0];
+    for (var pol = 0; pol < 2; pol++) {
+      var idx = pol ? T.darkIdx : T.lightIdx;
+      for (var k = 0; k < idx.length; k += st) {
+        var i = idx[k], x = T.x[i], y = T.y[i];
+        var d = H[6] * x + H[7] * y + H[8];
+        if (d === 0) return -1e9;
+        var px = (H[0] * x + H[1] * y + H[2]) / d;
+        var py = (H[3] * x + H[4] * y + H[5]) / d;
+        var xi = Math.round(px), yi = Math.round(py);
+        if (xi < 1 || yi < 1 || xi >= w - 1 || yi >= h - 1) return -1e9;
+        var off = yi * w + xi;
+        acc[pol] += (gray[off - w - 1] + gray[off - w] + gray[off - w + 1] +
+                     gray[off - 1] + gray[off] + gray[off + 1] +
+                     gray[off + w - 1] + gray[off + w] + gray[off + w + 1]) / 9;
+        cnt[pol]++;
+      }
+    }
+    if (!cnt[0] || !cnt[1]) return -1e9;
+    return acc[0] / cnt[0] - acc[1] / cnt[1];
+  }
+
+  /**
+   * BR 후보 탐색. 정렬마커 템플릿만으로는 원근이 강할 때 국소 스케일이 어긋나
+   * 오검출이 잦으므로, 타이밍 패턴 위상 정합도를 주 목적함수로 쓰고
+   * 정렬마커(AP) 템플릿 점수를 독립 검증으로 더한다.
+   * 반환: 점수 내림차순 후보 배열 (최대 topK개)
+   */
+  function findBRCandidates(gray, w, h, tri, N, topK, refPoints) {
+    var D = N - 7;
+    var est = estimateBR(tri);
+    var basis = localBasisAtBR(refPoints, tri, est.corr, N);
+    if (!basis) {
+      basis = { ux: (tri.tr.x - tri.tl.x) / D, uy: (tri.tr.y - tri.tl.y) / D,
+                vx: (tri.bl.x - tri.tl.x) / D, vy: (tri.bl.y - tri.tl.y) / D };
+    }
+    var ms = Math.sqrt((basis.ux * basis.ux + basis.uy * basis.uy +
+                        basis.vx * basis.vx + basis.vy * basis.vy) / 2);
+    if (!(ms > 0.8)) return [];
+
+    /* 두 추정을 모두 감싸는 상자 + 여유 반경.
+     * 보정 추정이 과/부족 보정될 수 있으므로 par→corr 방향으로 30% 더 연장한다. */
+    var R = Math.max(12, 0.10 * D) * ms;
+    var ext = { x: est.corr.x + 0.3 * (est.corr.x - est.par.x),
+                y: est.corr.y + 0.3 * (est.corr.y - est.par.y) };
+    var x0 = Math.min(est.par.x, est.corr.x, ext.x) - R, x1 = Math.max(est.par.x, est.corr.x, ext.x) + R;
+    var y0 = Math.min(est.par.y, est.corr.y, ext.y) - R, y1 = Math.max(est.par.y, est.corr.y, ext.y) + R;
+    var step = Math.max(1, ms / 2);
+
+    var found = [], x, y, H, s;
+    for (y = y0; y <= y1; y += step) {
+      for (x = x0; x <= x1; x += step) {
+        H = quadToH(tri.tl, tri.tr, { x: x, y: y }, tri.bl, N);
+        if (!H) continue;
+        s = timingScore(gray, w, h, H, N, 4);       // 성긴 탐색: 타이밍 셀 1/4
+        if (s > 0) found.push({ x: x, y: y, s: s });
+      }
+    }
+    if (!found.length) return [];
+    found.sort(function (p, q) { return q.s - p.s; });
+
+    /* 서로 떨어진 상위 후보만 남기고 계층적 정밀화 (전체 타이밍 셀 사용) */
+    var picked = [], minSep = 2 * ms, K = (topK || 3) * 3;
+    for (var i = 0; i < found.length && picked.length < K; i++) {
+      var ok = true;
+      for (var j = 0; j < picked.length; j++)
+        if (Math.abs(found[i].x - picked[j].x) < minSep &&
+            Math.abs(found[i].y - picked[j].y) < minSep) { ok = false; break; }
+      if (ok) picked.push(found[i]);
+    }
+    for (var m = 0; m < picked.length; m++) {
+      var c = picked[m], st2 = step;
+      H = quadToH(tri.tl, tri.tr, c, tri.bl, N);
+      c.s = H ? timingScore(gray, w, h, H, N, 1) : -1e9;
+      for (var round = 0; round < 5; round++) {
+        st2 /= 2;
+        var moved = true;
+        while (moved) {
+          moved = false;
+          for (var dy = -1; dy <= 1; dy++)
+            for (var dx = -1; dx <= 1; dx++) {
+              if (!dx && !dy) continue;
+              var nx = c.x + dx * st2, ny = c.y + dy * st2;
+              H = quadToH(tri.tl, tri.tr, { x: nx, y: ny }, tri.bl, N);
+              if (!H) continue;
+              s = timingScore(gray, w, h, H, N, 1);
+              if (s > c.s) { c.s = s; c.x = nx; c.y = ny; moved = true; }
+            }
+        }
+      }
+      /* 정렬마커 템플릿으로 독립 검증 (BR 지점 국소 기저 재계산) */
+      var b2 = localBasisAtBR(refPoints, tri, c, N) || basis;
+      var apBest = -1e9;
+      for (var si = 0; si < 3; si++) {
+        var sc = [0.9, 1.0, 1.1][si];
+        var a2 = apScore(gray, w, h, c.x, c.y,
+                         b2.ux * sc, b2.uy * sc, b2.vx * sc, b2.vy * sc, 2);
+        if (a2 > apBest) apBest = a2;
+      }
+      c.ap = apBest;
+      c.total = c.s + 0.5 * Math.max(0, apBest);
+    }
+    picked.sort(function (p, q) { return q.total - p.total; });
+    return picked.slice(0, topK || 3);
+  }
+  /* ---------- [6] 호모그래피 (DLT, 4점) ---------- */
+  function solve8(A, b) {
+    var n = 8, i, j, k;
+    var M = [];
+    for (i = 0; i < n; i++) M.push(A[i].slice().concat([b[i]]));
+    for (i = 0; i < n; i++) {
+      var piv = i;
+      for (k = i + 1; k < n; k++) if (Math.abs(M[k][i]) > Math.abs(M[piv][i])) piv = k;
+      if (Math.abs(M[piv][i]) < 1e-12) return null;
+      var tmp = M[i]; M[i] = M[piv]; M[piv] = tmp;
+      for (k = i + 1; k < n; k++) {
+        var f = M[k][i] / M[i][i];
+        if (f === 0) continue;
+        for (j = i; j <= n; j++) M[k][j] -= f * M[i][j];
+      }
+    }
+    var x = new Array(n);
+    for (i = n - 1; i >= 0; i--) {
+      var s = M[i][n];
+      for (j = i + 1; j < n; j++) s -= M[i][j] * x[j];
+      x[i] = s / M[i][i];
+    }
+    return x;
+  }
+  /** src(셀좌표 4점) → dst(이미지 4점) 사상 H */
+  function homography(src, dst) {
+    var A = [], b = [];
+    for (var i = 0; i < 4; i++) {
+      var x = src[i][0], y = src[i][1], u = dst[i][0], v = dst[i][1];
+      A.push([x, y, 1, 0, 0, 0, -x * u, -y * u]); b.push(u);
+      A.push([0, 0, 0, x, y, 1, -x * v, -y * v]); b.push(v);
+    }
+    var s = solve8(A, b);
+    if (!s) return null;
+    return [s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], 1];
+  }
+  function project(H, x, y) {
+    var d = H[6] * x + H[7] * y + H[8];
+    if (Math.abs(d) < 1e-12) return null;
+    return [(H[0] * x + H[1] * y + H[2]) / d, (H[3] * x + H[4] * y + H[5]) / d];
+  }
+
+  /* ---------- 셀 샘플링 ---------- */
+  /** 셀 중심을 역투영해 3x3 평균 luma 취득 → Float32Array(N*N), 실패 시 null */
+  function sampleGrid(gray, w, h, H, N) {
+    var out = new Float32Array(N * N);
+    for (var r = 0; r < N; r++) {
+      var y = r + 0.5;
+      for (var c = 0; c < N; c++) {
+        var d = H[6] * (c + 0.5) + H[7] * y + H[8];
+        if (d === 0) return null;
+        var px = (H[0] * (c + 0.5) + H[1] * y + H[2]) / d;
+        var py = (H[3] * (c + 0.5) + H[4] * y + H[5]) / d;
+        var g = sample3x3(gray, w, h, px, py);
+        if (g < 0) return null;
+        out[r * N + c] = g;
+      }
+    }
+    return out;
+  }
+
+  /* ---------- [7] 셀 단위 로컬 적응 이진화 ---------- */
+  var CELL_BLOCK = 15;
+  /** samples(Float32Array N*N) → bits(Uint8Array N*N, 1=흑) */
+  function thresholdGrid(samples, N) {
+    var nb = Math.ceil(N / CELL_BLOCK);
+    var bmin = new Float32Array(nb * nb), bmax = new Float32Array(nb * nb);
+    var by, bx, r, c, v;
+    for (by = 0; by < nb; by++) {
+      for (bx = 0; bx < nb; bx++) {
+        var r0 = by * CELL_BLOCK, c0 = bx * CELL_BLOCK;
+        var r1 = Math.min(r0 + CELL_BLOCK, N), c1 = Math.min(c0 + CELL_BLOCK, N);
+        var mn = 1e9, mx = -1e9;
+        for (r = r0; r < r1; r++)
+          for (c = c0; c < c1; c++) { v = samples[r * N + c]; if (v < mn) mn = v; if (v > mx) mx = v; }
+        bmin[by * nb + bx] = mn; bmax[by * nb + bx] = mx;
+      }
+    }
+    /* 3x3 블록 이웃으로 min/max 집계 → 임계값 */
+    var thr = new Float32Array(nb * nb);
+    for (by = 0; by < nb; by++) {
+      for (bx = 0; bx < nb; bx++) {
+        var mn2 = 1e9, mx2 = -1e9;
+        for (var dy = -1; dy <= 1; dy++) {
+          var yy = by + dy; if (yy < 0 || yy >= nb) continue;
+          for (var dx = -1; dx <= 1; dx++) {
+            var xx = bx + dx; if (xx < 0 || xx >= nb) continue;
+            if (bmin[yy * nb + xx] < mn2) mn2 = bmin[yy * nb + xx];
+            if (bmax[yy * nb + xx] > mx2) mx2 = bmax[yy * nb + xx];
+          }
+        }
+        thr[by * nb + bx] = (mn2 + mx2) / 2;
+      }
+    }
+    var bits = new Uint8Array(N * N);
+    for (r = 0; r < N; r++) {
+      var brow = ((r / CELL_BLOCK) | 0) * nb;
+      for (c = 0; c < N; c++) {
+        bits[r * N + c] = samples[r * N + c] < thr[brow + ((c / CELL_BLOCK) | 0)] ? 1 : 0;
+      }
+    }
+    return bits;
+  }
+
+  /* ---------- 전체 파이프라인 ---------- */
+  var TIMING_MAX = 0.10, FIXED_MAX = 0.15;
+
+  /**
+   * gray(Uint8Array w*h) → {bits, stats}. 실패 시 bits=null, stats.reason 에 사유
+   * reason: 'binarize' | 'finder' | 'align' | 'timing'
+   */
+  function detectGrid(gray, w, h, N, ec, opts) {
+    opts = opts || {};
+    var stats = { reason: null, finderCands: 0, timingRate: null };
+    var bin = binarize(gray, w, h);
+    if (!bin) { stats.reason = 'binarize'; return { bits: null, stats: stats }; }
+
+    var cands = findFinders(bin, w, h, opts.rowStep);
+    stats.finderCands = cands.length;
+    var tris = selectTriples(cands, N, opts.maxCands, opts.keepTriples || 8);
+    if (!tris.length) { stats.reason = 'finder'; return { bits: null, stats: stats }; }
+
+    /* 기하 점수만으로는 우연히 맞아떨어지는 오검출 조합이 선택되므로,
+     * 7x7 파인더 템플릿 상관으로 재정렬한 뒤 상위 몇 개를 순서대로 시도한다. */
+    for (var q = 0; q < tris.length; q++) tris[q].fScore = tripleFinderScore(gray, w, h, tris[q], N);
+    tris = tris.filter(function (t) { return t.fScore > -1e8; })
+               .sort(function (p, r) { return r.fScore - p.fScore; })
+               .slice(0, opts.tryTriples || 3);
+    if (!tris.length) { stats.reason = 'finder'; return { bits: null, stats: stats }; }
+    stats.ms = tris[0].ms; stats.fScore = tris[0].fScore;
+
+    var src = CODEC.buildLayout(N, ec).refPoints;
+    var worst = 1, sawBR = false;
+    for (var t2 = 0; t2 < tris.length; t2++) {
+      var tri = tris[t2];
+      var brs = findBRCandidates(gray, w, h, tri, N, opts.topK || 3, src);
+      if (!brs.length) continue;
+      sawBR = true;
+      for (var i = 0; i < brs.length; i++) {
+        var H = quadToH(tri.tl, tri.tr, brs[i], tri.bl, N);
+        if (!H) continue;
+        var samples = sampleGrid(gray, w, h, H, N);
+        if (!samples) continue;
+        var bits = thresholdGrid(samples, N);
+        var fe = CODEC.fixedErrorRate(bits, N, ec);
+        if (fe.timingRate < worst) worst = fe.timingRate;
+        if (fe.timingRate <= TIMING_MAX && fe.rate <= FIXED_MAX) {
+          stats.timingRate = fe.timingRate; stats.fixedRate = fe.rate;
+          stats.brRank = i; stats.triRank = t2; stats.ms = tri.ms;
+          return { bits: bits, stats: stats, H: H };
+        }
+      }
+    }
+    if (!sawBR) { stats.reason = 'align'; return { bits: null, stats: stats }; }
+    stats.reason = 'timing'; stats.timingRate = worst;
+    return { bits: null, stats: stats };
+  }
+
+  return {
+    toGray: toGray, binarize: binarize,
+    findFinders: findFinders, selectTriple: selectTriple, selectTriples: selectTriples,
+    tripleFinderScore: tripleFinderScore,
+    findBRCandidates: findBRCandidates, estimateBR: estimateBR,
+    homography: homography, quadToH: quadToH, project: project,
+    timingScore: timingScore, apScore: apScore,
+    sampleGrid: sampleGrid, thresholdGrid: thresholdGrid,
+    detectGrid: detectGrid,
+    TIMING_MAX: TIMING_MAX, FIXED_MAX: FIXED_MAX
+  };
+});
+</script>
+<script>/* QR Bridge v3 — 프레임 프로토콜 계층 (DESIGN.md §2.2, v2와 논리 동일)
+ *
+ *   [0] 0x51 'Q'   매직
+ *   [1] 0x33 '3'   버전
+ *   [2] fileId     파일당 랜덤 1바이트 — 수신측 자동 리셋/병합 기준
+ *   [3..4] index   uint16 BE. 0 = META 프레임, 1..total-1 = 데이터 청크(index-1)
+ *   [5..6] total   uint16 BE (META 포함 전체 프레임 수)
+ *   [7..]  payload
+ *
+ * META payload = UTF-8 JSON {n:파일명, s:크기, c:청크크기, h:crc32(전체파일)}
+ * v3에서는 프레임 payload 가 코덱 용량까지 0 패딩되므로 META 파싱 전에
+ * 뒤쪽 NUL 을 잘라내야 한다 (v2에는 없던 차이점).
+ *
+ * 송신기/수신기 HTML 과 node 테스트가 이 파일을 공유한다.
+ */
+(function (root, factory) {
+  'use strict';
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.PROTO = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  var MAGIC0 = 0x51, MAGIC1 = 0x33, HDR = 7;
+
+  var CRC_T = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c;
+    }
+    return t;
+  })();
+  function crc32(u8) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function buildFrame(fileId, index, total, payload) {
+    var fr = new Uint8Array(HDR + payload.length);
+    fr[0] = MAGIC0; fr[1] = MAGIC1; fr[2] = fileId;
+    fr[3] = index >> 8; fr[4] = index & 0xFF;
+    fr[5] = total >> 8; fr[6] = total & 0xFF;
+    fr.set(payload, HDR);
+    return fr;
+  }
+
+  /** 프레임 바이트 → {id,index,total,payload} 또는 null */
+  function parseFrame(b) {
+    if (!b || b.length < HDR || b[0] !== MAGIC0 || b[1] !== MAGIC1) return null;
+    var total = (b[5] << 8) | b[6], index = (b[3] << 8) | b[4];
+    if (total === 0 || index >= total) return null;
+    return { id: b[2], index: index, total: total, payload: b.subarray(HDR) };
+  }
+
+  /** META payload(0 패딩 포함) → 객체 또는 null */
+  function parseMeta(payload) {
+    var end = payload.length;
+    while (end > 0 && payload[end - 1] === 0) end--;
+    if (!end) return null;
+    try {
+      var m = JSON.parse(new TextDecoder().decode(payload.subarray(0, end)));
+      if (typeof m.s !== 'number' || typeof m.c !== 'number' || typeof m.n !== 'string') return null;
+      return m;
+    } catch (e) { return null; }
+  }
+
+  /** META JSON 바이트 생성 */
+  function buildMeta(name, size, chunkSize, hash) {
+    return new TextEncoder().encode(JSON.stringify({ n: name, s: size, c: chunkSize, h: hash }));
+  }
+
+  /**
+   * 청크 조립. 마지막 청크는 c보다 짧고, v3는 뒤가 0 패딩이므로
+   * min(chunk.length, s-(i-1)*c) 만큼만 복사한다.
+   * 반환 {bytes, ok} — ok 는 CRC32 일치 여부
+   */
+  function assemble(meta, chunks, total) {
+    var out = new Uint8Array(meta.s);
+    for (var i = 1; i < total; i++) {
+      var ch = chunks.get(i);
+      if (!ch) return null;
+      var take = Math.min(ch.length, meta.s - (i - 1) * meta.c);
+      if (take > 0) out.set(ch.subarray(0, take), (i - 1) * meta.c);
+    }
+    return { bytes: out, ok: crc32(out) === meta.h };
+  }
+
+  return {
+    MAGIC0: MAGIC0, MAGIC1: MAGIC1, HDR: HDR,
+    crc32: crc32, buildFrame: buildFrame, parseFrame: parseFrame,
+    buildMeta: buildMeta, parseMeta: parseMeta, assemble: assemble
+  };
+});
+</script>
+<script>
+'use strict';
+/* 이 파일은 템플릿이다. 위 script 태그들은 build.py 가 src/*.js 로 채운다.
+   빌드 전 원본을 그대로 열면 라이브러리가 없어 조용히 죽으므로 명시적으로 알린다. */
+if(typeof RS==='undefined'||typeof CODEC==='undefined'||typeof GEOM==='undefined'||typeof PROTO==='undefined'){
+  const b=document.createElement('div');
+  b.style.cssText='position:fixed;inset:0;z-index:9999;background:#14161a;color:#f2f0eb;'+
+    'display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;'+
+    "font-family:-apple-system,'Malgun Gothic',system-ui,sans-serif;line-height:1.8";
+  b.innerHTML='<div><div style="font-size:20px;font-weight:800;color:#ffb020;margin-bottom:12px">'+
+    '빌드되지 않은 템플릿입니다</div>'+
+    '<div>이 <b>app-receiver-v3.html</b> 은 라이브러리 자리표시자만 있는 개발용 템플릿입니다.<br>'+
+    '아래를 실행한 뒤 <b>qr-receiver-v3.html</b> 을 여세요.</div>'+
+    '<div style="margin-top:16px;font-family:ui-monospace,monospace;background:#22252c;'+
+    'border:1px solid #33373f;border-radius:8px;padding:12px 16px;display:inline-block">'+
+    'python3 build.py v3</div></div>';
+  document.body.appendChild(b);
+  throw new Error('app-receiver-v3.html 은 템플릿입니다. python3 build.py v3 후 qr-receiver-v3.html 을 여세요.');
+}
+
+const MAGIC0=PROTO.MAGIC0, MAGIC1=PROTO.MAGIC1, HDR=PROTO.HDR;
+const N_TRY=[150,130,110,170], EC_TRY=['M','L','H'];
+/* parts: index → {buf, got(블록별 1=수신), n} — 같은 프레임을 여러 번 촬영해
+   서로 다른 블록이 살아나면 병합해서 채운다. */
+let rx={id:null,total:0,meta:null,parts:new Map(),done:false,passed:new Set(),last:-1};
+let lock={N:null,ec:null};
+const MS_TARGET=8.5;      // 실측 최적 셀당 픽셀
+let autoShort=1440;       // 자동 모드의 현재 짧은 변 상한 (첫 기하 검출 후 스스로 보정)
+let st={sample:0,finder:0,align:0,timing:0,rs:0,ok:0,msSum:0,msN:0,candSum:0,candN:0,
+        partial:0,blkSum:0,blkTot:0};
+let stopReq=false;
+const $=id=>document.getElementById(id);
+const scanCv=document.createElement('canvas'),
+      scanG=scanCv.getContext('2d',{willReadFrequently:true});
+
+/* ---------- 프레임 디코딩 (v2의 jsQR 호출부만 교체된 부분) ---------- */
+function decodeFrom(el,w,h){
+  if(!w||!h)return false;
+  /* 코드는 정사각형이라 화면의 '짧은 변'에 갇힌다. 축소 기준을 긴 변으로 잡으면
+     (1080x1920 세로 영상처럼) 정작 필요한 해상도만 골라서 버리게 된다.
+     따라서 짧은 변 기준으로 상한을 건다.
+     실측: 같은 4K 촬영본에서 셀당 5.2px → 블록복원 0/11, 6.8px → 5/11, 8.6px → 11/11.
+     셀당 픽셀이 결정적이므로 자동 모드는 8.5px 를 목표로 배율을 스스로 맞춘다. */
+  const dimMode=$('dimSel').value;
+  const maxShort=(dimMode==='auto')?autoShort:+dimMode;
+  const scale=Math.min(1,maxShort/Math.min(w,h));
+  scanCv.width=Math.round(w*scale);scanCv.height=Math.round(h*scale);
+  scanG.drawImage(el,0,0,scanCv.width,scanCv.height);
+  const img=scanG.getImageData(0,0,scanCv.width,scanCv.height);
+  const gray=GEOM.toGray(img.data,img.width,img.height);
+
+  const sel=$('nSel').value;
+  const nList=lock.N?[lock.N]:(sel==='auto'?N_TRY:[+sel]);
+  st.sample++;
+  let worst=null,cands=0;
+  for(const N of nList){
+    const det=GEOM.detectGrid(gray,img.width,img.height,N,'M');
+    cands=Math.max(cands,det.stats.finderCands||0);
+    if(!det.bits){worst=worst||det.stats.reason;continue}
+    if(det.stats.ms){
+      st.msSum+=det.stats.ms;st.msN++;
+      /* 기하 검출에 성공하면 실제 셀당 픽셀을 알 수 있다. 목표에서 벗어나면
+         다음 프레임부터 처리 배율을 조정한다 (RS 가 실패한 프레임에서도 학습된다). */
+      if(dimMode==='auto'){
+        const want=Math.round(maxShort*MS_TARGET/det.stats.ms);
+        const next=Math.max(720,Math.min(2600,want));
+        if(Math.abs(next-autoShort)/autoShort>0.05)autoShort=next;
+      }
+    }
+    /* 기하는 N에만 의존하므로 EC 레벨만 바꿔가며 RS 복호를 시도 */
+    const ecList=lock.ec?[lock.ec]:EC_TRY;
+    for(const ec of ecList){
+      const res=CODEC.decodeGridPartial(det.bits,N,ec);
+      /* 헤더(프레임 index)는 0번 블록에 들어 있다. 그게 살아나지 않으면 나머지
+         블록을 어느 프레임에 귀속시킬지 알 수 없으므로 이 프레임은 버린다. */
+      if(!res||!res.ok[0])continue;
+      if(res.payload[0]!==MAGIC0||res.payload[1]!==MAGIC1)continue;
+      lock.N=N;lock.ec=ec;
+      $('sLock').textContent='N='+N+' · EC-'+ec;
+      st.ok++;
+      if(res.okCount<res.blocks)st.partial++;
+      st.blkSum+=res.okCount;st.blkTot+=res.blocks;
+      updateStats();
+      onFrame(res);
+      return true;
+    }
+    worst='rs';
+  }
+  if(worst==='finder'||worst==='binarize'){st.finder++;st.candSum+=cands;st.candN++}
+  else if(worst==='align')st.align++;
+  else if(worst==='timing')st.timing++;
+  else if(worst==='rs')st.rs++;
+  else st.finder++;
+  updateStats();
+  return false;
+}
+function updateStats(){
+  $('statsBox').classList.remove('hide');
+  $('sSample').textContent=st.sample;$('sFinder').textContent=st.finder;
+  $('sAlign').textContent=st.align;$('sTiming').textContent=st.timing;
+  $('sRs').textContent=st.rs;$('sOk').textContent=st.ok;
+  $('sCand').textContent=st.candN?(st.candSum/st.candN).toFixed(1):'–';
+  $('sShort').textContent=($('dimSel').value==='auto')?(autoShort+'px 자동'):($('dimSel').value+'px');
+  $('sPart').textContent=st.partial;
+  $('sBlk').textContent=st.blkTot?(st.blkSum/st.blkTot*100).toFixed(0)+'%':'–';
+  const avg=st.msN?st.msSum/st.msN:0;
+  $('sMs').textContent=st.msN?avg.toFixed(1)+'px':'–';
+  /* 셀당 픽셀이 이 방식의 지배 요인이다. 5 미만이면 다른 어떤 설정을 만져도 복원되지 않으므로
+     숫자만 보여주지 말고 원인과 조치를 바로 띄운다. */
+  const warn=$('msWarn');
+  if(st.msN&&avg<5.0){
+    warn.innerHTML='⚠ <b>셀당 '+avg.toFixed(1)+'px — 복원 불가 구간입니다</b> (5px 미만). '+
+      '순서대로 시도하세요:<br>'+
+      '① 위 <b>처리 해상도</b>를 한 단계 올리고 같은 영상을 다시 열기<br>'+
+      '② 송신 화면에 더 가까이서, 코드가 프레임에 꽉 차게 재촬영<br>'+
+      '③ 송신기 <b>그리드 N</b>을 130 또는 110으로 낮춰 재촬영';
+    warn.classList.remove('hide');
+  }else if(st.msN&&avg<6.0){
+    warn.innerHTML='셀당 '+avg.toFixed(1)+'px — 경계선입니다. 유실이 많으면 처리 해상도를 올리거나 N을 낮추세요.';
+    warn.style.color='#ffb020';
+    warn.classList.remove('hide');
+  }else warn.classList.add('hide');
+}
+
+/* ---------- 이하 프로토콜/조립/UI 는 v2 그대로 ---------- */
+function onFrame(res){
+  const fr=PROTO.parseFrame(res.payload);
+  if(!fr)return;
+  const id=fr.id,idx=fr.index,total=fr.total;
+  if(rx.id!==id){
+    rx={id,total,meta:null,parts:new Map(),done:false,passed:new Set(),last:-1};
+    buildGrid(total);
+    $('doneBox').classList.add('hide');
+    $('missBox').classList.add('hide');
+  }
+  markPassed(idx);
+  if(idx===0){
+    /* META JSON 은 0번 블록 안에 들어간다(수백 바이트). 뒤 블록이 실패하면 그 구간은
+       0 이고 parseMeta 가 뒤쪽 NUL 을 잘라내므로 그대로 파싱된다. 길어서 넘치면
+       JSON.parse 가 실패하고, 전 블록이 살아난 프레임을 기다리게 된다. */
+    if(!rx.meta){
+      const m=PROTO.parseMeta(res.payload.subarray(HDR));
+      if(m){rx.meta=m;$('gName').textContent=m.n+' · '+fmtB(m.s)}
+    }
+  }else{
+    let p=rx.parts.get(idx);
+    if(!p){p={buf:new Uint8Array(res.payload.length),got:new Uint8Array(res.blocks),n:0};rx.parts.set(idx,p)}
+    if(p.n<res.blocks){
+      for(let b=0;b<res.blocks;b++){
+        if(!res.ok[b]||p.got[b])continue;
+        p.buf.set(res.payload.subarray(b*res.k,(b+1)*res.k),b*res.k);
+        p.got[b]=1;p.n++;
+      }
+      const cell=$('gc'+idx);
+      if(cell){cell.classList.toggle('got',p.n===res.blocks);cell.classList.toggle('part',p.n>0&&p.n<res.blocks)}
+    }
+  }
+  let full=0;
+  for(const p of rx.parts.values())if(p.n===p.got.length)full++;
+  $('gGot').textContent=full+(rx.meta?1:0);
+  $('gTotal').textContent=rx.total;
+  if(rx.meta&&full===rx.total-1&&!rx.done)assemble();
+  const now=performance.now();
+  if(now-missAt>300){missAt=now;showMissing(false)}
+}
+function buildGrid(total){
+  const g=$('chunkGrid');g.innerHTML='';
+  const n=Math.min(total-1,900);
+  for(let i=1;i<=n;i++){const c=document.createElement('i');c.id='gc'+i;g.appendChild(c)}
+}
+function assemble(){
+  const m=rx.meta;
+  const chunks=new Map();
+  for(const [i,p] of rx.parts)if(p.n===p.got.length)chunks.set(i,p.buf.subarray(HDR));
+  const res=PROTO.assemble(m,chunks,rx.total);
+  if(!res)return;
+  const out=res.bytes,ok=res.ok;
+  const box=$('doneBox');
+  box.classList.remove('hide');box.classList.toggle('bad',!ok);
+  $('doneTitle').textContent=ok
+    ?'수신 완료 · 무결성 확인됨 (CRC32)'
+    :'CRC 불일치 — 다른 회전 구간을 촬영한 동영상을 추가로 열어보세요.';
+  $('doneInfo').textContent=m.n+' · '+fmtB(m.s);
+  const a=$('dlLink');
+  if(ok){rx.done=true;
+    a.href=URL.createObjectURL(new Blob([out]));a.download=m.n;a.classList.remove('hide');
+    $('missBox').classList.add('hide');
+  }else{a.classList.add('hide')}
+}
+/* 보내는 쪽은 번호 순서로 돈다. 앞에 받은 번호와 이번 번호 사이는 화면에 지나간 프레임이다.
+   0 번은 META 프레임이다(보내는 화면의 frame 0). */
+let missAt=0;
+function markPassed(idx){
+  if(rx.last>=0&&rx.last!==idx){
+    rx.passed.add(rx.last);
+    let j=(rx.last+1)%rx.total,g=0;
+    while(j!==idx&&g++<rx.total){rx.passed.add(j);j=(j+1)%rx.total}
+  }
+  rx.last=idx;
+}
+function frameOk(i){
+  if(i===0)return !!rx.meta;
+  const p=rx.parts.get(i);
+  return !!p&&p.n===p.got.length;
+}
+function toRanges(a){
+  const out=[];
+  for(let i=0;i<a.length;){
+    let j=i;
+    while(j+1<a.length&&a[j+1]===a[j]+1)j++;
+    out.push(j>i?a[i]+'-'+a[j]:String(a[i]));
+    i=j+1;
+  }
+  return out;
+}
+function showMissing(all){
+  if(rx.done||!rx.total)return;
+  const miss=[];
+  for(let i=0;i<rx.total;i++)if((all||rx.passed.has(i))&&!frameOk(i))miss.push(i);
+  if(miss.length===0){$('missBox').classList.add('hide');return}
+  const r=toRanges(miss);
+  $('missTitle').textContent=all?'못 받은 프레임':'지나갔는데 못 받은 프레임';
+  $('missCnt').textContent=miss.length;
+  $('missList').textContent=r.slice(0,40).join(',')+(r.length>40?' …':'');
+  $('missBox').classList.remove('hide');
+}
+
+/* ---------- ① 동영상 파일 처리 ---------- */
+$('vidIn').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  e.target.value='';
+  const vErr=$('vErr');vErr.classList.add('hide');
+  const v=$('vid');
+  try{
+    stopReq=false;
+    v.src=URL.createObjectURL(f);
+    v.classList.remove('hide');
+    await evOnce(v,'loadedmetadata',8000);
+    if(!isFinite(v.duration)||v.duration<=0)throw new Error('영상 길이를 읽을 수 없습니다');
+    ['vidRead','vidBar'].forEach(id=>$(id).classList.remove('hide'));
+    $('stopBtn').classList.remove('hide');
+    $('vD').textContent=v.duration.toFixed(1);
+    const step=+$('stepSel').value/1000;
+    let hits=0;
+    for(let t=0;t<v.duration&&!stopReq&&!rx.done;t+=step){
+      v.currentTime=t;
+      await evOnce(v,'seeked',3000);
+      if(decodeFrom(v,v.videoWidth,v.videoHeight))hits++;
+      $('vT').textContent=t.toFixed(1);
+      $('vHit').textContent=hits;
+      $('vidBarFill').style.width=(t/v.duration*100)+'%';
+      await new Promise(r=>setTimeout(r,0));   // UI 갱신 양보
+    }
+    $('vidBarFill').style.width='100%';
+    $('stopBtn').classList.add('hide');
+    if(hits===0)throw new Error('코드를 하나도 인식하지 못했습니다 — 통계의 실패 항목을 확인하세요 '+
+      '(파인더실패=거리/초점, 타이밍폐기=블러/해상도 부족)');
+    showMissing(true);
+  }catch(err){
+    $('stopBtn').classList.add('hide');
+    vErr.textContent='오류: '+err.message;vErr.classList.remove('hide');
+  }finally{
+    URL.revokeObjectURL(v.src);
+  }
+};
+function evOnce(el,ev,ms){return new Promise((res,rej)=>{
+  const to=setTimeout(()=>{el.removeEventListener(ev,h);rej(new Error(ev+' 대기 시간 초과'))},ms);
+  const h=()=>{clearTimeout(to);res()};
+  el.addEventListener(ev,h,{once:true});
+})}
+
+/* ---------- 실시간 카메라 (보조) ---------- */
+async function startCam(){
+  const cErr=$('cErr');cErr.classList.add('hide');
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia(
+      {video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1920}}});
+    const v=$('cam');
+    v.srcObject=stream;await v.play();
+    v.classList.remove('hide');
+    $('camBtn').classList.add('hide');
+    (function tick(){
+      if(v.readyState>=2&&!rx.done)decodeFrom(v,v.videoWidth,v.videoHeight);
+      if(!rx.done)setTimeout(tick,0);
+      else stream.getTracks().forEach(t=>t.stop());
+    })();
+  }catch(err){cErr.textContent='카메라 오류: '+err.message+
+    ' — file:// 또는 https/localhost 에서만 동작합니다.';
+    cErr.classList.remove('hide')}
+}
+function fmtB(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(2)+' MB'}
+</script>
+</body>
+</html>

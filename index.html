@@ -54,6 +54,7 @@ video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:
 .miss{border:1px solid var(--amber);border-radius:10px;padding:14px;margin-top:12px;
   font-size:13px;line-height:1.7;color:var(--dim)}
 .miss b{color:var(--amber)}
+#missList b{display:inline-block;background:var(--amber);color:#000;font-weight:700;padding:3px 9px;margin:3px 5px 3px 0;border-radius:6px;font-size:19px;letter-spacing:.02em}
 .note{font-size:12px;color:var(--dim);line-height:1.7;margin-top:6px}
 .err{color:#ff7a7a;font-size:13px;margin-top:10px;font-family:var(--mono)}
 .stats{font-family:var(--mono);font-size:11px;color:var(--dim);line-height:1.8;
@@ -117,7 +118,7 @@ video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:
     성공 <b id="sOk">0</b><br>
     파인더실패 시 평균 후보 <b id="sCand">–</b>개 (3개 미만이면 코드가 안 보이는 것) ·
     부분복원 <b id="sPart">0</b>회 · 블록 복원율 <b id="sBlk">–</b> ·
-    확정 파라미터 <b id="sLock">–</b> · 셀당 <b id="sMs">–</b> · 처리 짧은변 <b id="sShort">–</b>
+    확정 파라미터 <b id="sLock">–</b> · 셀당 <b id="sMs">–</b> · 처리 짧은변 <b id="sShort">–</b> · 해상도 <b id="sRes">–</b>
     <div id="msWarn" class="hide" style="color:#ff7a7a;margin-top:8px;line-height:1.7"></div>
   </div>
 </div>
@@ -133,7 +134,7 @@ video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:
     <b><span id="missTitle">지나갔는데 못 받은 프레임</span> <span id="missCnt"></span>개</b><br>
     보내는 화면(qr-v4)의 <b>이 번호만</b> 칸에 아래 글자를 그대로 치면 그 프레임만 돕니다.
     동영상으로 받는 중이면 한 회전 더 찍은 동영상을 위에서 추가로 열어도 이어서 채워집니다.
-    <div style="font-family:var(--mono);font-size:17px;color:var(--paper);margin-top:8px;word-break:break-all;letter-spacing:.02em" id="missList"></div>
+    <div style="font-family:var(--mono);margin-top:10px" id="missList"></div>
   </div>
   <div class="done hide" id="doneBox">
     <b id="doneTitle">수신 완료 · 무결성 확인됨 (CRC32)</b>
@@ -1509,8 +1510,11 @@ const scanCv=document.createElement('canvas'),
       scanG=scanCv.getContext('2d',{willReadFrequently:true});
 
 /* ---------- 프레임 디코딩 (v2의 jsQR 호출부만 교체된 부분) ---------- */
-function decodeFrom(el,w,h){
-  if(!w||!h)return false;
+function decodeFrom(el,W0,H0,crop){
+  if(!W0||!H0)return false;
+  const sx=crop?crop.sx:0, sy=crop?crop.sy:0;
+  const w=crop?crop.sw:W0, h=crop?crop.sh:H0;
+  if(w<8||h<8)return false;
   /* 코드는 정사각형이라 화면의 '짧은 변'에 갇힌다. 축소 기준을 긴 변으로 잡으면
      (1080x1920 세로 영상처럼) 정작 필요한 해상도만 골라서 버리게 된다.
      따라서 짧은 변 기준으로 상한을 건다.
@@ -1520,7 +1524,7 @@ function decodeFrom(el,w,h){
   const maxShort=(dimMode==='auto')?autoShort:+dimMode;
   const scale=Math.min(1,maxShort/Math.min(w,h));
   scanCv.width=Math.round(w*scale);scanCv.height=Math.round(h*scale);
-  scanG.drawImage(el,0,0,scanCv.width,scanCv.height);
+  scanG.drawImage(el,sx,sy,w,h,0,0,scanCv.width,scanCv.height);
   const img=scanG.getImageData(0,0,scanCv.width,scanCv.height);
   const gray=GEOM.toGray(img.data,img.width,img.height);
 
@@ -1568,6 +1572,90 @@ function decodeFrom(el,w,h){
   else st.finder++;
   updateStats();
   return false;
+}
+/* 보내는 화면이 QR 두 개를 좌우로 띄운 장면이면 왼쪽 QR 과 오른쪽 QR 을 따로 읽는다.
+   두 QR 사이 흰 틈(조용한 여백)을 가운데 30% 안에서 찾아 자른다. 틈이 안 보이면 정확히 반으로 자른다.
+   한 번 맞은 배치(둘인지 하나인지)를 기억해 다음 장면부터 그 배치를 먼저 시도한다. */
+const splitCv=document.createElement('canvas'),
+      splitG=splitCv.getContext('2d',{willReadFrequently:true});
+let layoutPref=null;   // 'pair' | 'one' | null
+function findSplit(el,w,h){
+  const SW=320, SH=Math.max(8,Math.round(SW*h/w));
+  splitCv.width=SW;splitCv.height=SH;
+  splitG.drawImage(el,0,0,SW,SH);
+  const d=splitG.getImageData(0,0,SW,SH).data;
+  const y0=Math.floor(SH*0.1), y1=Math.ceil(SH*0.9);
+  const col=new Float64Array(SW);
+  for(let x=0;x<SW;x++){
+    let s=0;
+    for(let y=y0;y<y1;y++){const i=(y*SW+x)*4;s+=255-(d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114);}
+    col[x]=s/(y1-y0);
+  }
+  const a=Math.floor(SW*0.35), b=Math.ceil(SW*0.65);
+  let best=-1,bv=Infinity,sum=0;
+  for(let x=a;x<b;x++){sum+=col[x];if(col[x]<bv){bv=col[x];best=x;}}
+  const avg=sum/(b-a);
+  if(best<0||bv>avg*0.5)return Math.round(w/2);
+  /* 같은 최저값이 이어진 구간의 가운데를 자르는 자리로 */
+  let l=best,r=best;
+  while(l-1>=a&&col[l-1]<=bv+2)l--;
+  while(r+1<b&&col[r+1]<=bv+2)r++;
+  return Math.round((l+r+1)/2*w/SW);
+}
+function decodePair(el,w,h){
+  const x=findSplit(el,w,h);
+  let n=0;
+  if(decodeFrom(el,w,h,{sx:0,sy:0,sw:x,sh:h}))n++;
+  if(!rx.done&&decodeFrom(el,w,h,{sx:x,sy:0,sw:w-x,sh:h}))n++;
+  return n;
+}
+/* 보내는 화면이 QR 두 개를 위아래로 띄운 장면(아이폰 세로 촬영)이면 위 QR 과 아래 QR 을 따로 읽는다.
+   두 QR 사이 흰 틈을 가운데 30% 높이 안에서 찾아 자른다. 틈이 안 보이면 정확히 반으로 자른다. */
+function findSplitV(el,w,h){
+  const SH=320, SW=Math.max(8,Math.round(SH*w/h));
+  splitCv.width=SW;splitCv.height=SH;
+  splitG.drawImage(el,0,0,SW,SH);
+  const d=splitG.getImageData(0,0,SW,SH).data;
+  const x0=Math.floor(SW*0.1), x1=Math.ceil(SW*0.9);
+  const row=new Float64Array(SH);
+  for(let y=0;y<SH;y++){
+    let s=0;
+    for(let x=x0;x<x1;x++){const i=(y*SW+x)*4;s+=255-(d[i]*0.299+d[i+1]*0.587+d[i+2]*0.114);}
+    row[y]=s/(x1-x0);
+  }
+  const a=Math.floor(SH*0.35), b=Math.ceil(SH*0.65);
+  let best=-1,bv=Infinity,sum=0;
+  for(let y=a;y<b;y++){sum+=row[y];if(row[y]<bv){bv=row[y];best=y;}}
+  const avg=sum/(b-a);
+  if(best<0||bv>avg*0.5)return Math.round(h/2);
+  /* 같은 최저값이 이어진 구간의 가운데를 자르는 자리로 */
+  let l=best,r=best;
+  while(l-1>=a&&row[l-1]<=bv+2)l--;
+  while(r+1<b&&row[r+1]<=bv+2)r++;
+  return Math.round((l+r+1)/2*h/SH);
+}
+function decodePairV(el,w,h){
+  const y=findSplitV(el,w,h);
+  let n=0;
+  if(decodeFrom(el,w,h,{sx:0,sy:0,sw:w,sh:y}))n++;
+  if(!rx.done&&decodeFrom(el,w,h,{sx:0,sy:y,sw:w,sh:h-y}))n++;
+  return n;
+}
+let lastRes='';
+function decodeAny(el,w,h){
+  if(!w||!h)return 0;
+  if(w+'x'+h!==lastRes){lastRes=w+'x'+h;$('sRes').textContent=lastRes;}
+  const tall=h>w*1.2;
+  if(w<h*1.5&&!tall)return decodeFrom(el,w,h)?1:0;
+  const pairOf=tall?decodePairV:decodePair;
+  if(layoutPref==='one'){
+    if(decodeFrom(el,w,h))return 1;
+    const n=pairOf(el,w,h);if(n)layoutPref='pair';return n;
+  }
+  const n=pairOf(el,w,h);
+  if(n){layoutPref='pair';return n;}
+  if(decodeFrom(el,w,h)){layoutPref='one';return 1;}
+  return 0;
 }
 function updateStats(){
   $('statsBox').classList.remove('hide');
@@ -1696,7 +1784,7 @@ function showMissing(all){
   const r=toRanges(miss);
   $('missTitle').textContent=all?'못 받은 프레임':'지나갔는데 못 받은 프레임';
   $('missCnt').textContent=miss.length;
-  $('missList').textContent=r.slice(0,40).join(',')+(r.length>40?' …':'');
+  $('missList').innerHTML=r.slice(0,40).map(function(x){return '<b>'+x+'</b>'}).join('')+(r.length>40?' <b>…</b>':'');
   $('missBox').classList.remove('hide');
 }
 
@@ -1720,7 +1808,7 @@ $('vidIn').onchange=async e=>{
     for(let t=0;t<v.duration&&!stopReq&&!rx.done;t+=step){
       v.currentTime=t;
       await evOnce(v,'seeked',3000);
-      if(decodeFrom(v,v.videoWidth,v.videoHeight))hits++;
+      hits+=decodeAny(v,v.videoWidth,v.videoHeight);
       $('vT').textContent=t.toFixed(1);
       $('vHit').textContent=hits;
       $('vidBarFill').style.width=(t/v.duration*100)+'%';
@@ -1749,13 +1837,13 @@ async function startCam(){
   const cErr=$('cErr');cErr.classList.add('hide');
   try{
     const stream=await navigator.mediaDevices.getUserMedia(
-      {video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1920}}});
+      {video:{facingMode:'environment',width:{ideal:3840},height:{ideal:3840}}});
     const v=$('cam');
     v.srcObject=stream;await v.play();
     v.classList.remove('hide');
     $('camBtn').classList.add('hide');
     (function tick(){
-      if(v.readyState>=2&&!rx.done)decodeFrom(v,v.videoWidth,v.videoHeight);
+      if(v.readyState>=2&&!rx.done)decodeAny(v,v.videoWidth,v.videoHeight);
       if(!rx.done)setTimeout(tick,0);
       else stream.getTracks().forEach(t=>t.stop());
     })();

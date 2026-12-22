@@ -48,8 +48,12 @@ video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:
 #chunkCanvas{width:100%;height:140px;margin-top:12px;display:block;border-radius:4px;background:var(--ink)}
 .posline{display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;color:var(--dim);margin-top:8px}
 .posline b{color:var(--amber);font-weight:400}
-#missBox{min-height:96px}
+#rxCard .readout{flex-wrap:nowrap}
+#missBox{height:96px;padding:10px 12px;overflow:hidden}
 #missBox.empty{visibility:hidden}
+#missList{display:flex;flex-wrap:wrap;gap:4px;height:48px;overflow:hidden;margin-top:4px}
+#missList i{font:700 13px/22px var(--mono);height:22px;padding:0 6px;border-radius:4px;background:var(--amber);color:#1a1200}
+#missList i.more{background:none;color:var(--amber);padding:0 2px}
 .done{border:1px solid var(--ok);border-radius:10px;padding:14px;margin-top:12px;
   font-size:14px;line-height:1.6}
 .done b{color:var(--ok)}
@@ -72,7 +76,7 @@ video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:
 <div class="wrap">
 <header>
   <h1>QR<span class="beam">▮</span>Bridge <span style="font-size:13px;color:var(--dim);font-weight:400">수신기</span></h1>
-  <span class="ver">v3 · receiver · 1221fix</span>
+  <span class="ver">v3 · receiver · 1222</span>
 </header>
 
 <div class="card">
@@ -82,21 +86,20 @@ video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:
   <div class="err hide" id="cErr"></div>
 </div>
 
-<div class="card">
+<div class="card" id="rxCard">
   <h2>② 수신 현황</h2>
   <div class="readout">
-    <span>청크 <b id="gGot">0</b>/<b id="gTotal">?</b></span>
-    <span id="gName" style="overflow:hidden;text-overflow:ellipsis;max-width:55%">파일 대기중</span>
+    <span style="flex:none">청크 <b id="gGot">0</b>/<b id="gTotal">?</b></span>
+    <span style="flex:none">지금 <b id="posNow">–</b>번</span>
+    <span id="gName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%">파일 대기중</span>
   </div>
+  <div class="bar"><i id="rxBar"></i></div>
   <canvas id="chunkCanvas"></canvas>
-  <div class="posline"><span>지금 <b id="posNow">–</b>번</span><span>셀당 <b id="cellPx2">–</b> · 해상도 <b id="res2">–</b></span></div>
-  <div class="grid hide" id="chunkGrid"></div>
   <div class="miss empty" id="missBox">
-    <b><span id="missTitle">지나갔는데 못 받은 프레임</span> <span id="missCnt"></span>개</b><br>
-    보내는 화면(qr-v4)의 <b>이 번호만</b> 칸에 아래 글자를 그대로 치면 그 프레임만 돕니다.
-    동영상으로 받는 중이면 한 회전 더 찍은 동영상을 위에서 추가로 열어도 이어서 채워집니다.
-    <div style="font-family:var(--mono);font-size:17px;color:var(--paper);margin-top:8px;word-break:break-all;letter-spacing:.02em" id="missList"></div>
+    <b><span id="missTitle">지나갔는데 못 받은 프레임</span> <span id="missCnt"></span>개</b>
+    <div id="missList"></div>
   </div>
+  <div class="posline"><span>셀당 <b id="cellPx2">–</b></span><span>해상도 <b id="res2">–</b></span></div>
   <div class="done hide" id="doneBox">
     <b id="doneTitle">수신 완료 · 무결성 확인됨 (CRC32)</b>
     <div id="doneInfo"></div>
@@ -1614,9 +1617,9 @@ function onFrame(res){
   const id=fr.id,idx=fr.index,total=fr.total;
   if(rx.id!==id){
     rx={id,total,meta:null,parts:new Map(),done:false,passed:new Set(),last:-1};
-    buildGrid(total);
+    buildGrid(total);missKey='';
     $('doneBox').classList.add('hide');
-    $('missBox').classList.add('empty');
+    $('missBox').classList.remove('hide');$('missBox').classList.add('empty');
   }
   markPassed(idx);
   if(idx===0){
@@ -1643,7 +1646,8 @@ function onFrame(res){
   for(const p of rx.parts.values())if(p.n===p.got.length)full++;
   $('gGot').textContent=full+(rx.meta?1:0);
   $('gTotal').textContent=rx.total;
-  if(rx.meta&&full===rx.total-1&&!rx.done)assemble();
+  $('rxBar').style.width=((full+(rx.meta?1:0))/rx.total*100)+'%';
+  if(rx.meta&&full===rx.total-1&&!rx.done){assemble();drawGridCanvas();updateRecvStats();}
   const now=performance.now();
   if(now-missAt>300){missAt=now;showMissing(false);drawGridCanvas();updateRecvStats();}
 }
@@ -1662,13 +1666,13 @@ function drawGridCanvas(){
     let c='#33373f';const p=rx.parts.get(i);
     if(p&&p.n===p.got.length)c='#ffb020';
     else if(p&&p.n>0)c='#7a5a10';
-    else if(rx.passed.has(i))c='#55402a';
     ctx.fillStyle=c;ctx.fillRect(x,y,Math.max(1,cw-0.5),Math.max(1,ch-0.5));
   }
   if(rx.last>0){
     const k=rx.last-1,col=k%cols,row=(k/cols)|0,x=col*cw,y=row*ch;
-    ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeRect(x-1,y-1,cw+1,ch+1);
-    ctx.strokeStyle='rgba(255,176,32,.6)';ctx.lineWidth=4;ctx.strokeRect(x-2.5,y-2.5,cw+4,ch+4);
+    ctx.fillStyle='#fff';ctx.fillRect(x,y,Math.max(2,cw-0.5),Math.max(2,ch-0.5));
+    ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();
+    ctx.arc(x+cw/2,y+ch/2,Math.max(16,Math.min(24,cw*1.5)),0,Math.PI*2);ctx.stroke();
   }
   const pn=$('posNow');if(pn)pn.textContent=rx.last>0?rx.last:(rx.last===0?'0(정보)':'–');
 }
@@ -1689,12 +1693,12 @@ function assemble(){
   const a=$('dlLink');
   if(ok){rx.done=true;
     a.href=URL.createObjectURL(new Blob([out]));a.download=m.n;a.classList.remove('hide');
-    $('missBox').classList.add('empty');
+    $('missBox').classList.add('hide');
   }else{a.classList.add('hide')}
 }
 /* 보내는 쪽은 번호 순서로 돈다. 앞에 받은 번호와 이번 번호 사이는 화면에 지나간 프레임이다.
    0 번은 META 프레임이다(보내는 화면의 frame 0). */
-let missAt=0;
+let missAt=0,missKey='';
 function markPassed(idx){
   if(rx.last>=0&&rx.last!==idx){
     rx.passed.add(rx.last);
@@ -1726,8 +1730,17 @@ function showMissing(all){
   const r=toRanges(miss);
   $('missTitle').textContent=all?'못 받은 프레임':'지나갔는데 못 받은 프레임';
   $('missCnt').textContent=miss.length;
-  $('missList').textContent=r.slice(0,40).join(',')+(r.length>40?' …':'');
   $('missBox').classList.remove('empty');
+  const key=r.join(',');
+  if(key===missKey)return;
+  missKey=key;
+  const list=$('missList');list.textContent='';
+  for(const t of r.slice(0,40)){const c=document.createElement('i');c.textContent=t;list.appendChild(c)}
+  const over=()=>{const l=list.lastChild;return l.offsetTop-list.offsetTop+l.offsetHeight>50};
+  if(r.length>40||over()){
+    const more=document.createElement('i');more.className='more';more.textContent='…';list.appendChild(more);
+    while(over()&&list.childNodes.length>1)more.previousSibling.remove();
+  }
 }
 
 /* ---------- ① 동영상 파일 처리 ---------- */

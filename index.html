@@ -76,7 +76,7 @@ video{width:100%;border-radius:10px;background:#000;max-height:300px;object-fit:
 <div class="wrap">
 <header>
   <h1>QR<span class="beam">▮</span>Bridge <span style="font-size:13px;color:var(--dim);font-weight:400">수신기</span></h1>
-  <span class="ver">v3 · receiver · 1222</span>
+  <span class="ver">v3 · receiver · 1222-2</span>
 </header>
 
 <div class="card">
@@ -1654,22 +1654,22 @@ function onFrame(res){
 function buildGrid(total){drawGridCanvas();}
 function drawGridCanvas(){
   const cv=$('chunkCanvas');if(!cv||!rx.total)return;
-  const n=rx.total-1;if(n<1)return;
+  const n=rx.total;
   const W=cv.clientWidth||cv.offsetWidth||320,H=140;
   const dpr=window.devicePixelRatio||1;
   if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);}
   const ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
-  const cols=Math.max(1,Math.min(n,Math.ceil(Math.sqrt(n*W/H))));
-  const rows=Math.ceil(n/cols),cw=W/cols,ch=H/rows;
+  /* 보내는 화면 격자와 같다: 한 줄 30칸, 첫 칸이 0번(META) */
+  const cols=30,rows=Math.ceil(n/cols),cw=W/cols,ch=Math.min(cw,H/rows);
   for(let k=0;k<n;k++){
-    const i=k+1,col=k%cols,row=(k/cols)|0,x=col*cw,y=row*ch;
-    let c='#33373f';const p=rx.parts.get(i);
-    if(p&&p.n===p.got.length)c='#ffb020';
+    const col=k%cols,row=(k/cols)|0,x=col*cw,y=row*ch;
+    let c='#33373f';const p=rx.parts.get(k);
+    if(frameOk(k))c='#ffb020';
     else if(p&&p.n>0)c='#7a5a10';
     ctx.fillStyle=c;ctx.fillRect(x,y,Math.max(1,cw-0.5),Math.max(1,ch-0.5));
   }
-  if(rx.last>0){
-    const k=rx.last-1,col=k%cols,row=(k/cols)|0,x=col*cw,y=row*ch;
+  if(rx.last>=0){
+    const k=rx.last,col=k%cols,row=(k/cols)|0,x=col*cw,y=row*ch;
     ctx.fillStyle='#fff';ctx.fillRect(x,y,Math.max(2,cw-0.5),Math.max(2,ch-0.5));
     ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();
     ctx.arc(x+cw/2,y+ch/2,Math.max(16,Math.min(24,cw*1.5)),0,Math.PI*2);ctx.stroke();
@@ -1700,12 +1700,15 @@ function assemble(){
    0 번은 META 프레임이다(보내는 화면의 frame 0). */
 let missAt=0,missKey='';
 function markPassed(idx){
+  const now=performance.now();
   if(rx.last>=0&&rx.last!==idx){
     rx.passed.add(rx.last);
-    let j=(rx.last+1)%rx.total,g=0;
-    while(j!==idx&&g++<rx.total){rx.passed.add(j);j=(j+1)%rx.total}
+    /* 재생은 초당 12장까지다. 지난 시간에 재생으로 갈 수 없는 거리면 화살표로 건너뛴 것이라 사이 번호는 지나간 것으로 세지 않는다 */
+    const d=(idx-rx.last+rx.total)%rx.total;
+    if(d-1<=Math.ceil((now-rx.lastAt)/1000*12)+1)
+      for(let g=1;g<d;g++)rx.passed.add((rx.last+g)%rx.total);
   }
-  rx.last=idx;
+  rx.last=idx;rx.lastAt=now;
 }
 function frameOk(i){
   if(i===0)return !!rx.meta;
